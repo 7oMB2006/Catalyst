@@ -33,6 +33,7 @@ export function createCatalystServer(): McpServer {
     video_path: z.string().min(1).describe("Absolute path to a local video file."),
     question: z.string().min(3).describe("A visual-only research question about observable actions or interactions."),
     media_detail: z.enum(["low", "default"]).default("default").describe("Use low for a long coarse pass; use default for movement, small objects, and precise inspection."),
+    timeout_seconds: z.number().min(5).max(600).default(240).describe("Overall local media processing and provider deadline in seconds."),
   };
 
   const sourceQualitySchema = z.object({
@@ -63,16 +64,17 @@ export function createCatalystServer(): McpServer {
     description: "Creates an audio-free copy of a local video and sends it to the configured video-analysis provider for visual research. Visible interfaces, code, charts, labels, and subtitles remain usable visual evidence.",
     inputSchema: commonSchema,
     annotations: { readOnlyHint: true },
-  }, async ({ video_path, question, media_detail }) => {
+  }, async ({ video_path, question, media_detail, timeout_seconds }, extra) => {
+    const context = { signal: AbortSignal.any([extra.signal, AbortSignal.timeout(timeout_seconds * 1000)]), deadlineMs: Date.now() + timeout_seconds * 1000 };
     let directory: string | undefined;
     try {
-      const silent = await createSilentVideo(video_path);
+      const silent = await createSilentVideo(video_path, context);
       directory = silent.directory;
       return result(await analyzeWithProvider({
         videoPath: silent.videoPath,
         question,
         mediaDetail: media_detail,
-      }));
+      }, { context }));
     } catch (error) {
       return failed(error);
     } finally {
@@ -89,10 +91,11 @@ export function createCatalystServer(): McpServer {
       end_seconds: z.number().positive().describe("End time in seconds in the source video; must be after start_seconds."),
     },
     annotations: { readOnlyHint: true },
-  }, async ({ video_path, question, media_detail, start_seconds, end_seconds }) => {
+  }, async ({ video_path, question, media_detail, start_seconds, end_seconds, timeout_seconds }, extra) => {
+    const context = { signal: AbortSignal.any([extra.signal, AbortSignal.timeout(timeout_seconds * 1000)]), deadlineMs: Date.now() + timeout_seconds * 1000 };
     let directory: string | undefined;
     try {
-      const window = await createSilentWindow(video_path, start_seconds, end_seconds);
+      const window = await createSilentWindow(video_path, start_seconds, end_seconds, context);
       directory = window.directory;
       return result(await analyzeWithProvider({
         videoPath: window.clipPath,
@@ -100,7 +103,7 @@ export function createCatalystServer(): McpServer {
         mediaDetail: media_detail,
         sourceStartSeconds: start_seconds,
         sourceEndSeconds: end_seconds,
-      }));
+      }, { context }));
     } catch (error) {
       return failed(error);
     } finally {
@@ -122,9 +125,10 @@ export function createCatalystServer(): McpServer {
       source_quality: sourceQualitySchema,
       start_seconds: z.number().min(0).optional().describe("Optional source-video interval start in seconds. Provide together with end_seconds."),
       end_seconds: z.number().positive().optional().describe("Optional source-video interval end in seconds. Provide together with start_seconds."),
+      timeout_seconds: z.number().min(5).max(600).default(240).describe("Overall Bilibili metadata, acquisition and provider deadline in seconds."),
     },
     annotations: { readOnlyHint: true },
-  }, async ({ url, question, mode, media_detail, include_comments, source_quality, start_seconds, end_seconds }) => {
+  }, async ({ url, question, mode, media_detail, include_comments, source_quality, start_seconds, end_seconds, timeout_seconds }, extra) => {
     try {
       return result(await researchBilibiliVideo({
         url,
@@ -142,7 +146,8 @@ export function createCatalystServer(): McpServer {
           : undefined,
         startSeconds: start_seconds,
         endSeconds: end_seconds,
-      }));
+        timeoutSeconds: timeout_seconds,
+      }, extra.signal));
     } catch (error) {
       return failed(error);
     }

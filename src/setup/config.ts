@@ -2,12 +2,14 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstat, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parse } from "dotenv";
+import { normalizeProviderBaseUrl } from "../provider-config.js";
 
 const fields = [
   "CODEX_VIDEO_PROVIDER", "GEMINI_VIDEO_MODEL", "STEPFUN_VIDEO_MODEL", "STEPFUN_ASR_MODEL", "STEPFUN_BASE_URL",
+  "CUSTOM_BASE_URL", "CUSTOM_VIDEO_MODEL", "CUSTOM_ASR_MODEL",
   "FFMPEG_PATH", "YTDLP_PATH", "YTDLP_PYTHON",
 ] as const;
-const secrets = ["GEMINI_API_KEY", "STEPFUN_API_KEY"] as const;
+const secrets = ["GEMINI_API_KEY", "STEPFUN_API_KEY", "CUSTOM_API_KEY"] as const;
 type Setting = (typeof fields)[number] | (typeof secrets)[number];
 
 export class SetupError extends Error {
@@ -59,16 +61,16 @@ export async function saveConfig(file: string, revision: unknown, values: unknow
     if (![...fields, ...secrets].includes(key) || typeof value !== "string" || /[\x00-\x1f\x7f]/.test(value) || value.length > 4096) {
       throw new SetupError(422, "Send only supported single-line settings.");
     }
-    if (key === "CODEX_VIDEO_PROVIDER" && !["gemini", "stepfun"].includes(value)) {
-      throw new SetupError(422, "Choose Gemini or StepFun.");
+    if (key === "CODEX_VIDEO_PROVIDER" && !["gemini", "stepfun", "custom"].includes(value)) {
+      throw new SetupError(422, "Choose Gemini, StepFun or Custom.");
     }
     if (key === "STEPFUN_BASE_URL" && value) {
-      let url: URL;
-      try { url = new URL(value); }
-      catch { throw new SetupError(422, "Enter a valid StepFun API URL."); }
-      if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
-        throw new SetupError(422, "Use an HTTPS StepFun API URL without credentials or query parameters.");
-      }
+      try { normalizeProviderBaseUrl(value, "STEPFUN_BASE_URL"); }
+      catch (error) { throw new SetupError(422, error instanceof Error ? error.message : "Enter a valid StepFun API URL."); }
+    }
+    if (key === "CUSTOM_BASE_URL" && value) {
+      try { normalizeProviderBaseUrl(value, "CUSTOM_BASE_URL", true); }
+      catch (error) { throw new SetupError(422, error instanceof Error ? error.message : "Enter a valid custom API URL."); }
     }
     if (!(secrets as readonly string[]).includes(key) || value) updates.set(key, value);
   }

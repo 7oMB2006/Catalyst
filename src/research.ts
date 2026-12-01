@@ -2,6 +2,7 @@ import { performance } from "node:perf_hooks";
 import type { Capabilities, Evidence, ExecutionContext, Finding, MediaAsset, PlatformAdapter, ResearchFailure, ResearchRequest, ResearchResult, SourceContext } from "./contracts.js";
 import { getAdapter, parseSourceUrl } from "./adapters/index.js";
 import { analyzeMediaWithProvider, analyzeTextWithProvider, createAudioTrack, createSilentVideo, createSilentWindow, createVideoWindow, getConfiguredVideoProvider, redactSensitiveText, removeTemporaryWindow, transcribeAudioWithProvider } from "./video-analysis.js";
+import { configuredVideoModel, runWithProviderSnapshot } from "./provider-config.js";
 
 // The compatibility BVR tool retains its broad scan. The new cross-platform
 // path starts with bounded media jobs, before introducing automatic scan plans.
@@ -27,6 +28,15 @@ function cleanUrl(raw: string): string {
     url.hash = "";
     return url.toString();
   } catch { return "[invalid URL]"; }
+}
+
+const CLEANUP_GRACE_MS = 30_000;
+
+async function attemptCleanup(operation: Promise<unknown>): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), CLEANUP_GRACE_MS); });
+  try { return await Promise.race([operation.then(() => true), timeout]); }
+  finally { if (timer) clearTimeout(timer); }
 }
 
 function failure(error: unknown, stage: string, signal: AbortSignal): ResearchFailure {
@@ -177,7 +187,21 @@ async function bounded<T>(operation: Promise<T>, context: ExecutionContext): Pro
   finally { if (listener) context.signal.removeEventListener("abort", listener); }
 }
 
-export async function researchVideo(request: ResearchRequest, adapters?: PlatformAdapter[], externalSignal?: AbortSignal): Promise<ResearchResult> {
+async function resource<T extends { dispose(): Promise<void> }>(operation: Promise<T>, context: ExecutionContext): Promise<T> {
+  return bounded(operation.then(async (asset) => {
+    if (context.signal.aborted) { await asset.dispose(); context.signal.throwIfAborted(); }
+    return asset;
+  }), context);
+}
+
+async function ownedDirectory<T extends { directory: string }>(operation: Promise<T>, context: ExecutionContext): Promise<T> {
+  return bounded(operation.then(async (item) => {
+    if (context.signal.aborted) { await removeTemporaryWindow(item.directory); context.signal.throwIfAborted(); }
+    return item;
+  }), context);
+}
+
+async function researchVideoInner(request: ResearchRequest, adapters?: PlatformAdapter[], externalSignal?: AbortSignal): Promise<ResearchResult> {
   const started = performance.now();
   const timeout = Number.isFinite(request.timeoutSeconds) && request.timeoutSeconds! >= 1 && request.timeoutSeconds! <= 600 ? request.timeoutSeconds! : 240;
   const controller = new AbortController();
@@ -211,7 +235,7 @@ export async function researchVideo(request: ResearchRequest, adapters?: Platfor
     if (request.endSeconds !== undefined && request.endSeconds > duration) throw new ResearchError("INVALID_WINDOW", `end_seconds must be within the video duration (${duration} seconds).`);
     const captions = request.mode === "language" && resolved.captions.status === "available" ? captionEvidence(result, resolved, request) : [];
     result.processing.provider = getConfiguredVideoProvider();
-    result.processing.model = result.processing.provider === "stepfun" ? process.env.STEPFUN_VIDEO_MODEL ?? "step-3.7-flash" : process.env.GEMINI_VIDEO_MODEL ?? "gemini-2.5-flash";
+    result.processing.model = configuredVideoModel();
     let raw: string;
     if (captions.length) {
       const size = captions.reduce((sum, item) => sum + (item.content?.length ?? 0), 0);
@@ -224,23 +248,23 @@ export async function researchVideo(request: ResearchRequest, adapters?: Platfor
       if (end - start > MAX_MEDIA_WINDOW_SECONDS) throw new ResearchError("WINDOW_REQUIRED", `For media research, specify a source window of at most ${MAX_MEDIA_WINDOW_SECONDS} seconds. The legacy BVR tool retains its coarse/detail workflow.`);
       if (request.mode === "language" && resolved.captions.status !== "absent" && resolved.captions.status !== "available") result.warnings.push(`Caption status is ${resolved.captions.status}; language research is attempting an explicitly recorded ASR fallback.`);
       if (request.mode === "language" && resolved.captions.status === "available" && !captions.length) result.warnings.push("No caption cues overlapped the requested source window; using audio transcription for that interval.");
-      media = await runStage("acquire", () => adapter.acquire(resolved.video, request, context));
+      media = await runStage("acquire", () => resource(adapter.acquire(resolved.video, request, context), context));
       result.capabilities.media = { status: "available" };
       result.processing.download_bytes = media.bytes;
       result.processing.source_quality = { width: media.width ?? null, height: media.height ?? null, fps: media.fps ?? null, format_id: media.formatId ?? null, ...(media.quality ? { assessment: media.quality } : {}) };
       let mediaPath = media.path;
       const explicitlyWindowed = request.startSeconds !== undefined;
       if (request.mode === "vision") {
-        const silent = await runStage("transform", async () => explicitlyWindowed ? await createSilentWindow(media!.path, start, end, context) : await createSilentVideo(media!.path, context));
+        const silent = await runStage("transform", () => ownedDirectory<{ directory: string; clipPath: string } | { directory: string; videoPath: string }>(explicitlyWindowed ? createSilentWindow(media!.path, start, end, context) : createSilentVideo(media!.path, context), context));
         transformedDirectories.push(silent.directory);
         mediaPath = "clipPath" in silent ? silent.clipPath : silent.videoPath;
       } else if (explicitlyWindowed && request.mode !== "language") {
-        const clip = await runStage("transform", () => createVideoWindow(media!.path, start, end, context));
+        const clip = await runStage("transform", () => ownedDirectory(createVideoWindow(media!.path, start, end, context), context));
         transformedDirectories.push(clip.directory);
         mediaPath = clip.clipPath;
       }
       if (request.mode === "language") {
-        const audio = await runStage("transform", () => createAudioTrack(mediaPath, context, explicitlyWindowed ? { startSeconds: start, endSeconds: end } : undefined));
+        const audio = await runStage("transform", () => ownedDirectory(createAudioTrack(mediaPath, context, explicitlyWindowed ? { startSeconds: start, endSeconds: end } : undefined), context));
         transformedDirectories.push(audio.directory);
         const transcript = await runStage("transcription", () => transcribeAudioWithProvider(audio.audioPath, { context, language: request.language }));
         result.evidence.push({ id: "asr:1", kind: "asr", source: source(resolved, `${result.processing.provider}_asr`), time_range: { start_seconds: start, end_seconds: end }, time_basis: "source", precision: "requested_window", content: redactSensitiveText(transcript), language: request.language, limitations: ["Provider transcription is generated language evidence, not platform captions.", "This time range describes the submitted audio window; no word or segment timestamps were provided."] });
@@ -267,11 +291,11 @@ export async function researchVideo(request: ResearchRequest, adapters?: Platfor
     clearTimeout(timer);
     const cleanupAt = performance.now();
     for (const directory of transformedDirectories.reverse()) {
-      try { await removeTemporaryWindow(directory); }
+      try { if (!await attemptCleanup(removeTemporaryWindow(directory))) result.warnings.push("A temporary media directory could not be removed within the cleanup grace period."); }
       catch { result.warnings.push("A temporary media directory could not be removed."); }
     }
     if (media) {
-      try { await media.dispose(); }
+      try { if (!await attemptCleanup(media.dispose())) result.warnings.push("Downloaded media could not be removed within the cleanup grace period."); }
       catch { result.warnings.push("Downloaded media could not be removed."); }
     }
     result.processing.stage_durations_ms.cleanup = Math.round(performance.now() - cleanupAt);
@@ -279,4 +303,8 @@ export async function researchVideo(request: ResearchRequest, adapters?: Platfor
     result.warnings = [...new Set(result.warnings.map((text) => redactSensitiveText(text)))];
   }
   return result;
+}
+
+export async function researchVideo(request: ResearchRequest, adapters?: PlatformAdapter[], externalSignal?: AbortSignal): Promise<ResearchResult> {
+  return runWithProviderSnapshot(() => researchVideoInner(request, adapters, externalSignal));
 }

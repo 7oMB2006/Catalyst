@@ -2,8 +2,9 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { analyzeMediaWithProvider, analyzeTextWithProvider, createAudioTrack, createVideoWindow, createSilentVideo, createSilentWindow, getConfiguredVideoProvider, getFfmpegPath, removeTemporaryWindow, type MediaDetail } from "./video-analysis.js";
 import { assessDownloadedQuality, parseYtDlpMetadata, resolveSourceQuality, selectYtDlpFormat, type ResolvedSourceQuality, type SourceQualityReport, type SourceQualityRequest } from "./media-quality.js";
-import { AcquisitionError, inspectDownloader } from "./acquisition.js";
+import { AcquisitionError, inspectDownloader, remainingTime } from "./acquisition.js";
 import { runProcess as execFile } from "./process.js";
+import { runWithProviderSnapshot, providerEnvironment } from "./provider-config.js";
 import type { Captions, ExecutionContext } from "./contracts.js";
 
 
@@ -78,7 +79,7 @@ interface EvidenceProvenance {
   mode: ResearchMode;
   analysis: "complete" | "unavailable";
   metadata: "bilibili_api";
-  language: "bilibili_caption" | "stepfun_asr" | "gemini_audio" | "none";
+  language: "bilibili_caption" | "stepfun_asr" | "gemini_audio" | "custom_asr" | "none";
   visual: "silent_video" | "windowed_silent_video" | "original_video" | "windowed_original_video" | "none";
   community: "top_sampled_root_comments" | "disabled" | "unavailable";
   community_status: ContextStatus;
@@ -96,6 +97,7 @@ export interface BilibiliResearchRequest {
   startSeconds?: number;
   endSeconds?: number;
   sourceQuality?: SourceQualityRequest;
+  timeoutSeconds?: number;
 }
 
 interface SourceQualityProvenance {
@@ -309,9 +311,9 @@ export async function getCaptionTrack(video: BilibiliVideo, language?: string, s
   }
 }
 
-async function getCaptionText(video: BilibiliVideo, startSeconds?: number, endSeconds?: number): Promise<{ text: string; hasTimestamps: boolean } | undefined> {
+async function getCaptionText(video: BilibiliVideo, startSeconds?: number, endSeconds?: number, signal?: AbortSignal): Promise<{ text: string; hasTimestamps: boolean } | undefined> {
   try {
-    const captions = await getCaptionTrack(video);
+    const captions = await getCaptionTrack(video, undefined, signal);
     const selectedCues = selectCaptionCues(captions.cues, startSeconds, endSeconds);
     const text = selectedCues.map((cue) => Number.isFinite(cue.start) && Number.isFinite(cue.end)
       ? `[${formatTimestamp(cue.start)}-${formatTimestamp(cue.end)}] ${cue.content}`
@@ -479,22 +481,22 @@ export function resolveSourceQualityFailureProvenance(
   return undefined;
 }
 
-async function analyzeLongVisionVideo(source: string, duration: number, context: string, question: string, mediaDetail: MediaDetail): Promise<string> {
-  const coarseSilent = await createSilentVideo(source);
+async function analyzeLongVisionVideo(source: string, duration: number, context: string, question: string, mediaDetail: MediaDetail, execution: ExecutionContext): Promise<string> {
+  const coarseSilent = await createSilentVideo(source, execution);
   try {
     const coarse = await analyzeMediaWithProvider(coarseSilent.videoPath, [
       visionPrompt(context, question),
       `This is a long video (${duration.toFixed(0)} seconds). First pass: scan the whole clip coarsely, identify the most relevant time points, and write timestamps as MM:SS.`,
-    ].join("\n"), "low");
+    ].join("\n"), "low", { context: execution });
     const windows = extractDetailWindows(coarse, duration);
     const details: string[] = [];
     for (const [start, end] of windows) {
-      const window = await createSilentWindow(source, start, end);
+      const window = await createSilentWindow(source, start, end, execution);
       try {
         details.push(`WINDOW ${start.toFixed(1)}-${end.toFixed(1)}s\n${await analyzeMediaWithProvider(window.clipPath, [
           visionPrompt(context, question),
           `Focus only on source interval ${start.toFixed(1)}s to ${end.toFixed(1)}s.`,
-        ].join("\n"), mediaDetail)}`);
+        ].join("\n"), mediaDetail, { context: execution })}`);
       } finally {
         await removeTemporaryWindow(window.directory);
       }
@@ -506,8 +508,8 @@ async function analyzeLongVisionVideo(source: string, duration: number, context:
 }
 
 async function ytDlpCredentialArgs(): Promise<string[]> {
-  const cookieFile = process.env.BILIBILI_COOKIES_FILE?.trim();
-  const cookieBrowser = process.env.BILIBILI_COOKIES_FROM_BROWSER?.trim().toLowerCase();
+  const cookieFile = providerEnvironment().BILIBILI_COOKIES_FILE?.trim();
+  const cookieBrowser = providerEnvironment().BILIBILI_COOKIES_FROM_BROWSER?.trim().toLowerCase();
   if (cookieFile) {
     const resolvedCookieFile = path.resolve(cookieFile);
     const stats = await fs.stat(resolvedCookieFile).catch(() => undefined);
@@ -525,7 +527,7 @@ async function ytDlpCredentialArgs(): Promise<string[]> {
       : [];
 }
 
-async function probeVideoFormats(url: string, credentialArgs: string[]): Promise<ReturnType<typeof parseYtDlpMetadata>> {
+async function probeVideoFormats(url: string, credentialArgs: string[], context: ExecutionContext): Promise<ReturnType<typeof parseYtDlpMetadata>> {
   const runtime = inspectDownloader();
   const { stdout } = await execFile(runtime.command, [
     ...runtime.prefixArgs,
@@ -533,13 +535,13 @@ async function probeVideoFormats(url: string, credentialArgs: string[]): Promise
     "--skip-download", "--dump-single-json",
     ...credentialArgs,
     url,
-  ], { maxBuffer: 1024 * 1024 * 16 });
+  ], { maxBuffer: 1024 * 1024 * 16, signal: context.signal, timeout: remainingTime(context), windowsHide: true });
   return parseYtDlpMetadata(stdout);
 }
 
-async function downloadVideo(url: string, directory: string, quality: ResolvedSourceQuality): Promise<DownloadedVideo> {
+async function downloadVideo(url: string, directory: string, quality: ResolvedSourceQuality, context: ExecutionContext): Promise<DownloadedVideo> {
   const credentialArgs = await ytDlpCredentialArgs();
-  const availableMetadata = await probeVideoFormats(url, credentialArgs);
+  const availableMetadata = await probeVideoFormats(url, credentialArgs, context);
   const selection = selectYtDlpFormat(availableMetadata, quality);
   let lastError: unknown;
 
@@ -557,14 +559,14 @@ async function downloadVideo(url: string, directory: string, quality: ResolvedSo
         "--print-json",
         "-o", path.join(directory, `${prefix}.%(ext)s`),
         url,
-      ], { maxBuffer: 1024 * 1024 * 16 });
+      ], { maxBuffer: 1024 * 1024 * 16, signal: context.signal, timeout: remainingTime(context), windowsHide: true });
       const files = await fs.readdir(directory);
       const downloaded = files.find((name) => name.startsWith(prefix) && /\.(mp4|mkv|webm|mov)$/i.test(name));
       if (!downloaded) {
         throw new Error("yt-dlp completed without producing a readable video file.");
       }
       const mediaPath = path.join(directory, downloaded);
-      await execFile(getFfmpegPath(), ["-hide_banner", "-v", "error", "-i", mediaPath, "-t", "1", "-f", "null", "-"], { maxBuffer: 1024 * 1024 });
+      await execFile(getFfmpegPath(), ["-hide_banner", "-v", "error", "-i", mediaPath, "-t", "1", "-f", "null", "-"], { maxBuffer: 1024 * 1024, signal: context.signal, timeout: remainingTime(context), windowsHide: true });
       const downloadedMetadata = (() => {
         try {
           return parseYtDlpMetadata(stdout);
@@ -589,10 +591,14 @@ async function downloadVideo(url: string, directory: string, quality: ResolvedSo
   throw new Error(`yt-dlp could not produce a readable video after two fresh download attempts.${detail}`);
 }
 
-export async function researchBilibiliVideo(request: BilibiliResearchRequest): Promise<string> {
-  const identity = await resolveBilibiliUrl(request.url, { signal: AbortSignal.timeout(30_000), deadlineMs: Date.now() + 30_000 });
+async function researchBilibiliVideoInner(request: BilibiliResearchRequest, externalSignal?: AbortSignal): Promise<string> {
+  const timeout = Number.isFinite(request.timeoutSeconds) && request.timeoutSeconds! >= 5 && request.timeoutSeconds! <= 600 ? request.timeoutSeconds! : 240;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new DOMException("Bilibili research deadline exceeded.", "TimeoutError")), timeout * 1000);
+  const execution: ExecutionContext = { signal: externalSignal ? AbortSignal.any([controller.signal, externalSignal]) : controller.signal, deadlineMs: Date.now() + timeout * 1000 };
+  const identity = await resolveBilibiliUrl(request.url, execution);
   const bvid = identity.bvid;
-  const video = await getVideo(bvid, identity.page);
+  const video = await getVideo(bvid, identity.page, execution.signal);
   request = { ...request, url: identity.canonicalUrl };
   const sourceQuality = resolveSourceQuality(request.sourceQuality);
   let downloadedQuality: SourceQualityReport | undefined;
@@ -600,9 +606,9 @@ export async function researchBilibiliVideo(request: BilibiliResearchRequest): P
   const endSeconds = request.endSeconds;
   validateBilibiliWindow(video.durationSeconds, startSeconds, endSeconds);
   const hasWindow = startSeconds !== undefined && endSeconds !== undefined;
-  const tagContext = await getArchiveTags(bvid);
+  const tagContext = await getArchiveTags(bvid, execution.signal);
   const comments: CommunityContext = request.includeComments
-    ? await getComments(video.aid)
+    ? await getComments(video.aid, execution.signal)
     : { status: "disabled", sampled: [], displayed: [] };
   const context = formatContext(video, tagContext, comments);
   const provenance: EvidenceProvenance = {
@@ -642,8 +648,8 @@ export async function researchBilibiliVideo(request: BilibiliResearchRequest): P
 
   try {
     if (request.mode === "language") {
-      const captions = await getCaptionText(video, startSeconds, endSeconds);
-      if (captions) return finish(await analyzeTextWithProvider(languagePrompt(context, request.question, captions.text)), {
+      const captions = await getCaptionText(video, startSeconds, endSeconds, execution.signal);
+      if (captions) return finish(await analyzeTextWithProvider(languagePrompt(context, request.question, captions.text), { context: execution }), {
         language: "bilibili_caption",
         timestamps: captions.hasTimestamps ? "caption_cues" : "none",
         source_quality: serializeSourceQuality(sourceQuality, undefined, "not_downloaded", "Bilibili captions were available; media download was not needed."),
@@ -651,14 +657,14 @@ export async function researchBilibiliVideo(request: BilibiliResearchRequest): P
 
       const directory = await fs.mkdtemp(path.join(process.env.TEMP ?? process.cwd(), "bilibili-video-research-mcp-"));
       try {
-        const downloaded = await downloadVideo(request.url, directory, sourceQuality);
+        const downloaded = await downloadVideo(request.url, directory, sourceQuality, execution);
         downloadedQuality = downloaded.quality;
-        const sourceWindow = hasWindow ? await createVideoWindow(downloaded.path, startSeconds, endSeconds) : undefined;
+        const sourceWindow = hasWindow ? await createVideoWindow(downloaded.path, startSeconds, endSeconds, execution) : undefined;
         try {
-          const audio = await createAudioTrack(sourceWindow?.clipPath ?? downloaded.path);
+          const audio = await createAudioTrack(sourceWindow?.clipPath ?? downloaded.path, execution);
           try {
-            return finish(await analyzeMediaWithProvider(audio.audioPath, languagePrompt(context, request.question, "No Bilibili captions were available. Transcribe the supplied audio."), request.mediaDetail), {
-              language: getConfiguredVideoProvider() === "gemini" ? "gemini_audio" : "stepfun_asr",
+            return finish(await analyzeMediaWithProvider(audio.audioPath, languagePrompt(context, request.question, "No Bilibili captions were available. Transcribe the supplied audio."), request.mediaDetail, { context: execution }), {
+              language: getConfiguredVideoProvider() === "gemini" ? "gemini_audio" : getConfiguredVideoProvider() === "custom" ? "custom_asr" : "stepfun_asr",
               timestamps: "none",
               source_quality: serializeSourceQuality(sourceQuality, downloaded.quality),
             });
@@ -675,29 +681,29 @@ export async function researchBilibiliVideo(request: BilibiliResearchRequest): P
 
     const directory = await fs.mkdtemp(path.join(process.env.TEMP ?? process.cwd(), "bilibili-video-research-mcp-"));
     try {
-      const downloaded = await downloadVideo(request.url, directory, sourceQuality);
+      const downloaded = await downloadVideo(request.url, directory, sourceQuality, execution);
       downloadedQuality = downloaded.quality;
       if (request.mode === "vision") {
         if (!hasWindow && video.durationSeconds >= LONG_VIDEO_THRESHOLD_SECONDS) {
-          return finish(await analyzeLongVisionVideo(downloaded.path, video.durationSeconds, context, request.question, request.mediaDetail), {
+          return finish(await analyzeLongVisionVideo(downloaded.path, video.durationSeconds, context, request.question, request.mediaDetail, execution), {
             source_quality: serializeSourceQuality(sourceQuality, downloaded.quality),
           });
         }
         const silent = hasWindow
-          ? await createSilentWindow(downloaded.path, startSeconds, endSeconds)
-          : await createSilentVideo(downloaded.path);
+          ? await createSilentWindow(downloaded.path, startSeconds, endSeconds, execution)
+          : await createSilentVideo(downloaded.path, execution);
         try {
           const silentPath = "clipPath" in silent ? silent.clipPath : silent.videoPath;
-          return finish(await analyzeMediaWithProvider(silentPath, visionPrompt(context, request.question, startSeconds, endSeconds), request.mediaDetail), {
+          return finish(await analyzeMediaWithProvider(silentPath, visionPrompt(context, request.question, startSeconds, endSeconds), request.mediaDetail, { context: execution }), {
             source_quality: serializeSourceQuality(sourceQuality, downloaded.quality),
           });
         } finally {
           await removeTemporaryWindow(silent.directory);
         }
       }
-      const sourceWindow = hasWindow ? await createVideoWindow(downloaded.path, startSeconds, endSeconds) : undefined;
+      const sourceWindow = hasWindow ? await createVideoWindow(downloaded.path, startSeconds, endSeconds, execution) : undefined;
       try {
-        return finish(await analyzeMediaWithProvider(sourceWindow?.clipPath ?? downloaded.path, multimodalPrompt(context, request.question, startSeconds, endSeconds), request.mediaDetail), {
+        return finish(await analyzeMediaWithProvider(sourceWindow?.clipPath ?? downloaded.path, multimodalPrompt(context, request.question, startSeconds, endSeconds), request.mediaDetail, { context: execution }), {
           source_quality: serializeSourceQuality(sourceQuality, downloaded.quality),
         });
       } finally {
@@ -707,6 +713,13 @@ export async function researchBilibiliVideo(request: BilibiliResearchRequest): P
       await fs.rm(directory, { recursive: true, force: true });
     }
   } catch (error) {
+    if (execution.signal.aborted) throw execution.signal.reason ?? error;
     return finishUnavailable(error);
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+export async function researchBilibiliVideo(request: BilibiliResearchRequest, externalSignal?: AbortSignal): Promise<string> {
+  return runWithProviderSnapshot(() => researchBilibiliVideoInner(request, externalSignal));
 }

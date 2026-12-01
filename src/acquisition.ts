@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import type { ExecutionContext, MediaAsset, Platform, ResearchRequest, VideoIdentity } from "./contracts.js";
 import { assessDownloadedQuality, parseYtDlpMetadata, resolveSourceQuality, selectYtDlpFormat, type YtDlpMetadata } from "./media-quality.js";
 import { getFfmpegPath } from "./video-analysis.js";
-import { runProcess } from "./process.js";
+import { providerEnvironment } from "./provider-config.js";
+import { ProcessExecutionError, runProcess } from "./process.js";
 
 const require = createRequire(import.meta.url);
 
@@ -16,7 +17,7 @@ export class AcquisitionError extends Error {
   }
 }
 
-export function inspectDownloader(env: NodeJS.ProcessEnv = process.env): { command: string; prefixArgs: string[]; source: "override" | "bundled" | "path" } {
+export function inspectDownloader(env: NodeJS.ProcessEnv = providerEnvironment()): { command: string; prefixArgs: string[]; source: "override" | "bundled" | "path" } {
   const override = env.YTDLP_PATH?.trim();
   let downloader = override;
   if (!downloader) {
@@ -63,11 +64,18 @@ export async function credentialArgs(platform: Platform): Promise<string[]> {
 }
 
 function acquisitionFailure(error: unknown, context: ExecutionContext): Error {
-  if (context.signal.aborted) return new AcquisitionError("TIMEOUT", "Acquisition was cancelled or its deadline expired.", true);
+  if (context.signal.aborted) {
+    const reason = context.signal.reason as { name?: string } | undefined;
+    return reason?.name === "TimeoutError"
+      ? new AcquisitionError("TIMEOUT", "Source acquisition deadline expired.", true)
+      : new AcquisitionError("CANCELLED", "Source acquisition was cancelled.", true);
+  }
   if (error instanceof AcquisitionError) return error;
   const detail = error as { code?: string; stderr?: string; message?: string };
+  if (error instanceof ProcessExecutionError && error.code === "ABORT_ERR") return new AcquisitionError("CANCELLED", "Source acquisition was cancelled.", true);
+  if (error instanceof ProcessExecutionError && error.code === "ETIMEDOUT") return new AcquisitionError("TIMEOUT", "Source acquisition timed out.", true);
   if (detail.code === "ENOENT") return new AcquisitionError("DEPENDENCY_MISSING", "The configured downloader or Python executable could not be started.");
-  if (detail.code === "MAX_BUFFER") return new AcquisitionError("RESOURCE_LIMIT", "The downloader exceeded its output size limit; its subprocess tree was terminated.");
+  if (detail.code === "MAX_BUFFER") return new AcquisitionError("RESOURCE_LIMIT", "The downloader exceeded its output size limit and its subprocess tree was terminated.");
   const message = safeDiagnostic(detail.stderr || detail.message || String(error));
   if (/cookies|sign in|log in|login|not a bot/i.test(message)) return new AcquisitionError("AUTH_REQUIRED", `Source access requires an explicitly configured authorized session. ${message}`);
   if (/HTTP Error (?:403|412)|HTTP (?:403|412)/i.test(message)) return new AcquisitionError("ACCESS_BLOCKED", `The platform rejected source access. ${message}`);
@@ -102,7 +110,7 @@ export async function downloadMedia(video: VideoIdentity, request: ResearchReque
     const selector = selection?.selector ?? (request.mode === "language"
       ? "bestaudio/best"
       : "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/bv*[height<=1080]+ba/b[height<=1080]/b");
-    const configuredLimit = Number(process.env.CATALYST_MAX_MEDIA_MB ?? 256);
+    const configuredLimit = Number(providerEnvironment().CATALYST_MAX_MEDIA_MB ?? 256);
     if (!Number.isFinite(configuredLimit) || configuredLimit <= 0) throw new AcquisitionError("CONFIGURATION", "CATALYST_MAX_MEDIA_MB must be a positive number.");
     const { stdout } = await runYtDlp([
       "--no-continue", "--restrict-filenames", "--no-progress", "--max-filesize", `${configuredLimit}M`,

@@ -27,7 +27,7 @@ flowchart TD
   Source --> Engine
   Engine --> Prepare[有界窗口 OCR ASR 媒体准备]
   Prepare --> Raw[原始证据与源定位]
-  Raw --> Provider[StepFun 或 Gemini 单来源分析]
+  Raw --> Provider[StepFun Gemini 或 Custom 单来源分析]
   Raw --> Evidence[来源结果 证据 覆盖与未核验 Findings]
   Provider --> Evidence
   Evidence --> Host
@@ -41,6 +41,12 @@ flowchart TD
 ```
 
 默认共 11 个工具：3 个原 BVR 工具、`analyze_video_url`、`analyze_long_video_url`、`analyze_xiaohongshu_note`、`discover_bilibili_videos`，以及 4 个长视频 session 管理／恢复工具。每次读取接受一个来源，来源组合和对话轮次由宿主管理；各次读取仍有自己的范围、期限和材料预算。
+
+## 超时与取消
+
+超时分为四层：宿主工具硬超时、MCP 请求共享期限、长视频单窗口期限，以及 yt-dlp／FFmpeg 等子进程的剩余预算。Codex 注册写入 `startup_timeout_sec = 120`、`tool_timeout_sec = 1900`；Claude Code 写入 `timeout = 1900000` 毫秒。宿主硬超时必须覆盖请求最大 1800 秒和清理／落盘宽限。
+
+每次 MCP 调用冻结 Provider、模型、ASR 和外部工具配置，避免运行中热重载混合不同模型并写入错误的 session 兼容指纹。普通 `.env` 变更通过设置页重载；宿主超时变更需要更新宿主配置并重新连接。取消与超时保留已完成证据和检查点，`resume_long_video_research` 只处理未完成窗口。进度通知不延长宿主硬超时。
 
 ## 模块职责
 

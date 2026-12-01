@@ -1,6 +1,7 @@
 node_modules/
 dist/
 .env
+*.catalyst-reload.json*
 *.log
 __pycache__/
 *.cookies.txt

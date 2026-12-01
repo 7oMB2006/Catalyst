@@ -4,6 +4,7 @@ import type { LongVideoContinuation, LongVideoDependencies, LongVideoRequest, Lo
 import { researchLongVideo } from "./long-video.js";
 import { ResearchSessionError, ResearchSessionStore, type ResearchSessionRecord } from "./research-session-store.js";
 import { getConfiguredVideoProvider, redactSensitiveText } from "./video-analysis.js";
+import { configuredAsrModel, configuredProviderEndpoint, configuredVideoModel, providerEnvironment, runWithProviderSnapshot } from "./provider-config.js";
 
 export interface SessionExecutionOptions {
   store?: ResearchSessionStore;
@@ -40,10 +41,10 @@ export function sessionCompatibility(request?: Pick<LongVideoRequest, "language"
   const provider = getConfiguredVideoProvider();
   return createHash("sha256").update(JSON.stringify({
     engine: "long-video-session-v1", provider,
-    model: provider === "stepfun" ? process.env.STEPFUN_VIDEO_MODEL ?? "step-3.7-flash" : process.env.GEMINI_VIDEO_MODEL ?? "gemini-2.5-flash",
-    asr: provider === "stepfun" ? process.env.STEPFUN_ASR_MODEL ?? "stepaudio-2.5-asr" : process.env.GEMINI_VIDEO_MODEL ?? "gemini-2.5-flash",
-    asrLanguage: provider === "stepfun" ? request?.language ?? process.env.STEPFUN_ASR_LANGUAGE ?? "zh" : request?.language ?? null,
-    endpoint: provider === "stepfun" ? (process.env.STEPFUN_BASE_URL?.trim() || "https://api.stepfun.com/v1").replace(/\/+$/, "") : "https://generativelanguage.googleapis.com",
+    model: configuredVideoModel(),
+    asr: configuredAsrModel(),
+    asrLanguage: provider === "stepfun" ? request?.language ?? providerEnvironment().STEPFUN_ASR_LANGUAGE ?? "zh" : request?.language ?? null,
+    endpoint: configuredProviderEndpoint(),
   })).digest("hex");
 }
 
@@ -106,10 +107,14 @@ async function execute(request: LongVideoRequest, options: SessionExecutionOptio
 }
 
 export async function startLongVideoResearch(request: LongVideoRequest, options: SessionExecutionOptions = {}): Promise<LongVideoResult> {
-  return execute(request, options);
+  return runWithProviderSnapshot(() => execute(request, options));
 }
 
 export async function resumeLongVideoResearch(id: string, runtime: ResumeResearchOptions = {}, options: SessionExecutionOptions = {}): Promise<LongVideoResult> {
+  return runWithProviderSnapshot(() => resumeLongVideoResearchInner(id, runtime, options));
+}
+
+async function resumeLongVideoResearchInner(id: string, runtime: ResumeResearchOptions, options: SessionExecutionOptions): Promise<LongVideoResult> {
   const store = options.store ?? new ResearchSessionStore();
   const saved = await store.load(id);
   const request = { ...saved.request };
@@ -123,6 +128,10 @@ export async function resumeLongVideoResearch(id: string, runtime: ResumeResearc
 
 /** A follow-up snapshots one compatible parent and saves an independent, resumable question. */
 export async function followUpLongVideoResearch(id: string, runtime: FollowUpResearchOptions, options: Omit<SessionExecutionOptions, "saveSession"> = {}): Promise<LongVideoResult> {
+  return runWithProviderSnapshot(() => followUpLongVideoResearchInner(id, runtime, options));
+}
+
+async function followUpLongVideoResearchInner(id: string, runtime: FollowUpResearchOptions, options: Omit<SessionExecutionOptions, "saveSession">): Promise<LongVideoResult> {
   const parsed = followUpSchema.safeParse(runtime);
   if (!parsed.success) throw new ResearchSessionError("INVALID_REQUEST", "Supply a new question and valid follow-up mode and budgets. Language follow-ups require zero detail windows; multimodal follow-ups require one to four.");
   const input = parsed.data, store = options.store ?? new ResearchSessionStore();

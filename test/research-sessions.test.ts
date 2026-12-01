@@ -253,6 +253,30 @@ test("compatibility normalizes StepFun's default language and ignores its unused
   }
 });
 
+test("custom provider compatibility includes its endpoint, reading model and ASR model", () => {
+  const keys = ["CODEX_VIDEO_PROVIDER", "CUSTOM_BASE_URL", "CUSTOM_VIDEO_MODEL", "CUSTOM_ASR_MODEL"] as const;
+  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  try {
+    Object.assign(process.env, {
+      CODEX_VIDEO_PROVIDER: "custom", CUSTOM_BASE_URL: "http://127.0.0.1:1234/v1",
+      CUSTOM_VIDEO_MODEL: "fixture-reader", CUSTOM_ASR_MODEL: "fixture-asr",
+    });
+    const baseline = sessionCompatibility();
+    process.env.CUSTOM_BASE_URL = "http://127.0.0.1:1234/v1/";
+    assert.equal(sessionCompatibility(), baseline);
+    process.env.CUSTOM_VIDEO_MODEL = "different-reader";
+    assert.notEqual(sessionCompatibility(), baseline);
+    process.env.CUSTOM_VIDEO_MODEL = "fixture-reader";
+    process.env.CUSTOM_ASR_MODEL = "different-asr";
+    assert.notEqual(sessionCompatibility(), baseline);
+  } finally {
+    for (const key of keys) {
+      const value = previous[key];
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+});
+
 test("a fresh Xiaohongshu access token is used for acquisition without changing or persisting source identity", async () => temporary(async (directory, store) => {
   const canonical = "https://www.xiaohongshu.com/explore/6aaaa3300000000025035966";
   const original = `${canonical}?xsec_token=original-private-access`, refreshed = `${canonical}?xsec_token=refreshed-private-access`;

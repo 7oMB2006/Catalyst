@@ -7,6 +7,7 @@ import type { ExecutionContext, MediaAsset, ResearchMode, ResearchRequest, Video
 import { assessDownloadedQuality, parseYtDlpMetadata, resolveSourceQuality, selectYtDlpFormat, type YtDlpFormat, type YtDlpMetadata } from "./media-quality.js";
 import { runProcess } from "./process.js";
 import { getFfmpegPath, type MediaDetail } from "./video-analysis.js";
+import { providerEnvironment } from "./provider-config.js";
 
 const MIB = 1024 * 1024;
 const MAX_PREPARED_BYTES = 32 * MIB;
@@ -14,7 +15,7 @@ const MEDIA_FILE = /^window\.(?:mp4|mkv|webm|mov|m4a|mp3|wav|ogg|aac)$/i;
 const CA_FILE = "trusted-ca.pem";
 
 function mediaByteLimit(): number {
-  const megabytes = Number(process.env.CATALYST_MAX_MEDIA_MB ?? 256);
+  const megabytes = Number(providerEnvironment().CATALYST_MAX_MEDIA_MB ?? 256);
   if (!Number.isFinite(megabytes) || megabytes <= 0 || !Number.isSafeInteger(Math.floor(megabytes * MIB))) {
     throw new AcquisitionError("CONFIGURATION", "CATALYST_MAX_MEDIA_MB must be a finite positive media size.");
   }
