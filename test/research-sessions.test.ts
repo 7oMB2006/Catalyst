@@ -362,7 +362,7 @@ test("a final checkpoint rejection returns a structured partial result with comp
   assert.deepEqual([...first.calls.created].sort(), [...first.calls.disposed].sort());
 }));
 
-test("checkpoint cancellation settles and releases the session lock", { timeout: 10_000 }, async (t) => temporary(async (directory, store) => {
+test("checkpoint timeout settles and releases the session lock", { timeout: 10_000 }, async (t) => temporary(async (directory, store) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const save = store.save.bind(store);
   let entered!: () => void;
@@ -392,6 +392,25 @@ test("checkpoint cancellation settles and releases the session lock", { timeout:
   assert.equal(sessions[0].revision, 1);
   assert.deepEqual([...first.calls.created].sort(), [...first.calls.disposed].sort());
   t.mock.timers.reset();
+}));
+
+test("external cancellation does not pre-abort the final checkpoint", { timeout: 10_000 }, async () => temporary(async (_directory, store) => {
+  const controller = new AbortController(), save = store.save.bind(store);
+  const signals: AbortSignal[] = [];
+  store.save = async (record, revision, options) => {
+    assert.ok(options?.signal);
+    signals.push(options.signal);
+    await save(record, revision, options);
+    if (record.revision === 1) controller.abort(new DOMException("Fixture stop after the first durable checkpoint", "AbortError"));
+  };
+  const first = fixture();
+  const result = await startLongVideoResearch(REQUEST, { store, dependencies: first.deps, signal: controller.signal });
+  assert.ok(signals.length >= 2);
+  assert.ok(signals.every((signal) => !signal.aborted));
+  assert.ok(result.session && result.session.revision >= 2);
+  const durable = await store.load(idOf(result));
+  assert.equal(durable.revision, result.session.revision);
+  assert.deepEqual([...first.calls.created].sort(), [...first.calls.disposed].sort());
 }));
 
 test("an active continuation excludes another continuation or deletion until the operation releases its lock", async () => temporary(async (_directory, store) => {

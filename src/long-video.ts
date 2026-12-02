@@ -150,14 +150,11 @@ export async function researchLongVideo(request: LongVideoRequest, overrides: Pa
     refreshCoverage(); result.processing.duration_ms = Math.round(performance.now() - started);
     if (result.status === "unavailable" && result.segments.some((s) => s.status === "complete" || s.evidence_ids.length)) result.status = "partial";
     const controller = new AbortController();
-    const abortFromContext = () => controller.abort(context.signal?.reason);
-    if (context.signal?.aborted) abortFromContext();
-    else context.signal?.addEventListener("abort", abortFromContext, { once: true });
     const timer = setTimeout(() => controller.abort(new DOMException("Research checkpoint deadline exceeded.", "TimeoutError")), CLEANUP_GRACE_MS);
     try {
       await continuation.onCheckpoint?.(result, controller.signal);
     } catch (error) { throw Object.assign(new Error(`Research checkpoint could not be saved: ${redactSensitiveText((error as Error).message)}`), { code: "SESSION_SAVE_FAILED", retryable: true }); }
-    finally { clearTimeout(timer); context.signal?.removeEventListener("abort", abortFromContext); }
+    finally { clearTimeout(timer); }
   };
   try {
     validate(request);

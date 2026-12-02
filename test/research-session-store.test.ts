@@ -76,6 +76,20 @@ test("an aborted save cannot commit and releases the session lock", async () => 
   assert.deepEqual(await store.load(saved.id), saved);
 }));
 
+test("a failed snapshot preparation removes its temporary file", { timeout: 10_000 }, async () => temporary(async (directory, store) => {
+  const saved = record(store), controller = new AbortController();
+  saved.result.analysis = "x".repeat(7 * 1024 * 1024);
+  const saving = store.withLock(saved.id, () => store.save(saved, null, { signal: controller.signal }));
+  const deadline = Date.now() + 5_000;
+  while (!(await fs.readdir(directory)).some((name) => name.endsWith(".tmp"))) {
+    if (Date.now() > deadline) throw new Error("Fixture snapshot preparation did not create a temporary file.");
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  controller.abort(new DOMException("Fixture cancellation during preparation", "AbortError"));
+  await assert.rejects(saving, hasCode("SESSION_SAVE_ABORTED"));
+  assert.deepEqual(await fs.readdir(directory), []);
+}));
+
 test("a committed new session is reported saved when catalog lock cleanup fails", async (t) => temporary(async (directory, store) => {
   const saved = record(store), catalogLock = join(directory, "catalog.lock");
   const unlink = fs.unlink, writeFile = fs.writeFile;

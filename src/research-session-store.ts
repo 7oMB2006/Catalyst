@@ -262,25 +262,28 @@ export class ResearchSessionStore {
       const temporary = join(this.directory, `.${record.id}.${randomUUID()}.tmp`);
       const target = join(this.directory, `${record.id}.json`);
       try {
-        await runProcess(process.execPath, ["-e", SAVE_SCRIPT], {
-          input: JSON.stringify({ temporary, content }),
-          timeout: 30_000,
-          signal,
-          maxBuffer: 64 * 1024,
-          windowsHide: true,
-        });
-      } catch (error) {
-        if (signal?.aborted) throw new ResearchSessionError("SESSION_SAVE_ABORTED", "The research session save was cancelled before commit.");
-        if (error instanceof ProcessExecutionError && error.code === "ETIMEDOUT") {
-          throw new ResearchSessionError("SESSION_SAVE_TIMEOUT", "The research session save did not prepare its snapshot within its deadline.");
+        try {
+          await runProcess(process.execPath, ["-e", SAVE_SCRIPT], {
+            input: JSON.stringify({ temporary, content }),
+            timeout: 30_000,
+            signal,
+            maxBuffer: 64 * 1024,
+            windowsHide: true,
+          });
+        } catch (error) {
+          if (signal?.aborted) throw new ResearchSessionError("SESSION_SAVE_ABORTED", "The research session save was cancelled before commit.");
+          if (error instanceof ProcessExecutionError && error.code === "ETIMEDOUT") {
+            throw new ResearchSessionError("SESSION_SAVE_TIMEOUT", "The research session save did not prepare its snapshot within its deadline.");
+          }
+          throw error;
         }
-        throw error;
+        aborted();
+        // Only the lock-owning process performs the commit, so a cancelled helper
+        // can never rename a stale snapshot after the session lock is released.
+        await fs.rename(temporary, target);
+      } finally {
+        await fs.unlink(temporary).catch(() => undefined);
       }
-      aborted();
-      // Only the lock-owning process performs the commit, so a cancelled helper
-      // can never rename a stale snapshot after the session lock is released.
-      try { await fs.rename(temporary, target); }
-      finally { await fs.unlink(temporary).catch(() => undefined); }
     };
     try {
       // Different new sessions can be created concurrently; serialize the capacity check.
