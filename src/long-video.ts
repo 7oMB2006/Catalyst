@@ -7,6 +7,16 @@ import { getAdapter, parseSourceUrl } from "./adapters/index.js";
 import { acquireMediaWindow, prepareResearchWindow } from "./media-window.js";
 import { collectFindings } from "./research.js";
 import { analyzeMediaWithProvider, analyzeTextWithProvider, createAudioTrack, getConfiguredVideoProvider, redactSensitiveText, removeTemporaryWindow, transcribeAudioWithProvider } from "./video-analysis.js";
+import { configuredVideoModel } from "./provider-config.js";
+
+const CLEANUP_GRACE_MS = 30_000;
+
+async function attemptCleanup(operation: Promise<unknown>): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), CLEANUP_GRACE_MS); });
+  try { return await Promise.race([operation.then(() => true), timeout]); }
+  finally { if (timer) clearTimeout(timer); }
+}
 
 class LongVideoError extends Error {
   constructor(public code: string, message: string, public retryable = false) { super(message); }
@@ -20,9 +30,12 @@ function publicUrl(raw: string): string {
 }
 function failure(error: unknown, stage: string, context: ExecutionContext): ResearchFailure {
   const value = error as { code?: unknown; name?: string; message?: string; retryable?: boolean };
+  const message = redactSensitiveText(value?.message ?? String(error));
   const aborted = context.signal.aborted || /AbortError|TimeoutError/.test(value?.name ?? "");
-  const code = value?.code === "SESSION_SAVE_FAILED" ? "SESSION_SAVE_FAILED" : aborted ? (context.signal.reason?.name === "TimeoutError" || value?.name === "TimeoutError" ? "TIMEOUT" : "CANCELLED") : typeof value?.code === "string" ? value.code : /not configured|ENOENT/.test(value?.message ?? "") ? "CONFIGURATION_ERROR" : "LONG_VIDEO_FAILED";
-  return { code, stage, message: redactSensitiveText(value?.message ?? String(error)), retryable: aborted || value?.retryable === true };
+  const providerStatus = Number(/API request failed \((\d{3})\)/.exec(message)?.[1]);
+  const providerRetryable = Number.isFinite(providerStatus) && (providerStatus === 429 || providerStatus >= 500);
+  const code = value?.code === "SESSION_SAVE_FAILED" ? "SESSION_SAVE_FAILED" : aborted ? (context.signal.reason?.name === "TimeoutError" || value?.name === "TimeoutError" ? "TIMEOUT" : "CANCELLED") : typeof value?.code === "string" ? value.code : providerRetryable ? "UPSTREAM_ERROR" : /not configured|ENOENT/.test(message) ? "CONFIGURATION_ERROR" : "LONG_VIDEO_FAILED";
+  return { code, stage, message, retryable: aborted || value?.retryable === true || providerRetryable };
 }
 async function bounded<T>(operation: Promise<T>, context: ExecutionContext): Promise<T> {
   if (context.signal.aborted) { void operation.catch(() => undefined); context.signal.throwIfAborted(); }
@@ -136,8 +149,12 @@ export async function researchLongVideo(request: LongVideoRequest, overrides: Pa
     if (!checkpointAllowed) return;
     refreshCoverage(); result.processing.duration_ms = Math.round(performance.now() - started);
     if (result.status === "unavailable" && result.segments.some((s) => s.status === "complete" || s.evidence_ids.length)) result.status = "partial";
-    try { await continuation.onCheckpoint?.(result); }
-    catch (error) { throw Object.assign(new Error(`Research checkpoint could not be saved: ${redactSensitiveText((error as Error).message)}`), { code: "SESSION_SAVE_FAILED" }); }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new DOMException("Research checkpoint deadline exceeded.", "TimeoutError")), CLEANUP_GRACE_MS);
+    try {
+      await continuation.onCheckpoint?.(result, controller.signal);
+    } catch (error) { throw Object.assign(new Error(`Research checkpoint could not be saved: ${redactSensitiveText((error as Error).message)}`), { code: "SESSION_SAVE_FAILED", retryable: true }); }
+    finally { clearTimeout(timer); }
   };
   try {
     validate(request);
@@ -157,7 +174,7 @@ export async function researchLongVideo(request: LongVideoRequest, overrides: Pa
     const windows = planOverview(start, end, request.segmentSeconds ?? 600, request.maxSegments ?? 12);
     result.plan = { strategy: "segmented_overview_then_detail", requested_window: { start_seconds: start, end_seconds: end }, segment_seconds: request.segmentSeconds ?? 600, overview_windows: windows, max_detail_windows: request.maxDetailWindows ?? 2, detail_window_seconds: request.detailWindowSeconds ?? 120, max_download_bytes: (request.maxDownloadMB ?? 512) * 1024 * 1024, window_timeout_seconds: request.windowTimeoutSeconds ?? 180 };
     result.coverage.unreviewed = [{ start_seconds: start, end_seconds: end }];
-    result.processing.provider = getConfiguredVideoProvider(); result.processing.model = result.processing.provider === "stepfun" ? process.env.STEPFUN_VIDEO_MODEL ?? "step-3.7-flash" : process.env.GEMINI_VIDEO_MODEL ?? "gemini-2.5-flash";
+    result.processing.provider = getConfiguredVideoProvider(); result.processing.model = configuredVideoModel();
     result.segments = windows.map((window, index) => ({ id: `overview:${index + 1}`, phase: "overview", window, status: "pending", basis: request.mode === "language" ? "audio" : request.mode === "vision" ? "video" : "audio_video", evidence_ids: [], analysis: null }));
     if (continuation.previous) {
       validateContinuation(continuation.previous, request, { ...source, video: { ...source.video, canonicalUrl: publicUrl(source.video.canonicalUrl) } }, result.plan);
@@ -264,7 +281,7 @@ export async function researchLongVideo(request: LongVideoRequest, overrides: Pa
         if (stage.endsWith("_acquire") && result.capabilities.media.status !== "available") result.capabilities.media = { status: issue.code === "AUTH_REQUIRED" ? "auth_required" : issue.code === "ACCESS_BLOCKED" ? "blocked" : "error", reason: issue.message };
       } finally {
         clearTimeout(windowTimer);
-        for (const item of [prepared, asset]) if (item) { try { await item.dispose(); } catch { result.warnings.push(`${segment.id}: temporary media cleanup failed.`); } }
+        for (const item of [prepared, asset]) if (item) { try { if (!await attemptCleanup(item.dispose())) result.warnings.push(`${segment.id}: temporary media cleanup exceeded its grace period.`); } catch { result.warnings.push(`${segment.id}: temporary media cleanup failed.`); } }
         await checkpoint();
       }
     };
@@ -326,8 +343,12 @@ export async function researchLongVideo(request: LongVideoRequest, overrides: Pa
     result.warnings = [...new Set(result.warnings)]; result.processing.duration_ms = Math.round(performance.now() - started);
     // Even a cancelled invocation persists its last coherent result. Invalid seeds never replace saved work.
     if (!result.errors.some((e) => ["SESSION_INCOMPATIBLE", "SESSION_SAVE_FAILED"].includes(e.code))) {
-      try { await checkpoint(); }
-      catch (error) { result.errors.push(failure(error, "checkpoint", context)); result.status = result.evidence.some((e) => e.kind !== "metadata") ? "partial" : "unavailable"; }
+      try {
+        await checkpoint();
+      } catch (error) {
+        result.errors.push(failure(error, "checkpoint", context));
+        result.status = result.evidence.some((e) => e.kind !== "metadata") ? "partial" : "unavailable";
+      }
     }
   }
   return result;

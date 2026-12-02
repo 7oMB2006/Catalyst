@@ -7,6 +7,7 @@ import type { ExecutionContext } from "./contracts.js";
 import type { AcquiredNotePage, PageText } from "./note-contracts.js";
 import { ProcessExecutionError, runProcess } from "./process.js";
 import { analyzeImagesWithProvider } from "./video-analysis.js";
+import { configuredProviderEndpoint, configuredVideoModel, normalizeVideoProvider, providerEnvironment } from "./provider-config.js";
 
 const MAX_PAGE_TEXT = 100_000;
 const MAX_PAGES = 50;
@@ -92,10 +93,10 @@ async function cacheKey(page: AcquiredNotePage, engine: string, platform: NodeJS
       hash.update(chunk);
     }
   } finally { stream.destroy(); }
-  const provider = (process.env.CODEX_VIDEO_PROVIDER ?? "stepfun").trim().toLowerCase();
+  const provider = normalizeVideoProvider(providerEnvironment().CODEX_VIDEO_PROVIDER);
   hash.update(JSON.stringify({ engine, platform, language: language ?? "", provider,
-    model: provider === "gemini" ? process.env.GEMINI_VIDEO_MODEL ?? "gemini-2.5-flash" : process.env.STEPFUN_VIDEO_MODEL ?? "step-3.7-flash",
-    endpoint: provider === "stepfun" ? process.env.STEPFUN_BASE_URL ?? "https://api.stepfun.com/v1" : "gemini",
+    model: configuredVideoModel(),
+    endpoint: configuredProviderEndpoint(),
   }));
   return hash.digest("hex");
 }
@@ -222,7 +223,7 @@ async function appleVisionOcr(pages: AcquiredNotePage[], context: ExecutionConte
 export async function extractImageText(pages: AcquiredNotePage[], context: ExecutionContext, language?: string, dependencies: ImageOcrDependencies = {}): Promise<PageText[]> {
   remaining(context);
   requestedPages(pages);
-  const engine = (process.env.CATALYST_OCR_ENGINE ?? "auto").trim().toLowerCase();
+  const engine = (providerEnvironment().CATALYST_OCR_ENGINE ?? "auto").trim().toLowerCase();
   if (!["auto", "provider", "apple_vision"].includes(engine)) throw new ImageOcrError("CONFIGURATION_ERROR", "CATALYST_OCR_ENGINE must be auto, provider or apple_vision.");
   if (!pages.length) return [];
   for (const page of pages) {

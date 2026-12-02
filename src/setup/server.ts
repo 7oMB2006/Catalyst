@@ -3,8 +3,9 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { readFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { configEnvironment, configState, saveConfig, SetupError } from "./config.js";
-import { launchConfig, registerHost, requireEntry, type RunHost } from "./hosts.js";
+import { HOST_STARTUP_TIMEOUT_SEC, HOST_TOOL_TIMEOUT_SEC, launchConfig, readHostStatus, registerHost, requireEntry, type RunHost } from "./hosts.js";
 import { doctor } from "../doctor.js";
+import { catalystReloadFile, requestConfigReload } from "../config-reload.js";
 
 const LIMIT = 64 * 1024;
 const staticFiles = {
@@ -13,10 +14,11 @@ const staticFiles = {
   "style.css": "text/css; charset=utf-8",
   "icons/gemini.png": "image/png",
   "icons/stepfun.png": "image/png",
+  "icons/custom.svg": "image/svg+xml",
   "icons/codex.png": "image/png",
   "icons/claude-code.png": "image/png",
 };
-const guarded = new Set(["/api/config", "/api/doctor", "/api/hosts"]);
+const guarded = new Set(["/api/config", "/api/doctor", "/api/hosts", "/api/reload"]);
 
 function json(res: ServerResponse, status: number, value: unknown) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" }).end(JSON.stringify(value));
@@ -47,13 +49,16 @@ interface SetupOptions {
   env: NodeJS.ProcessEnv;
   runHost: RunHost;
   assets: URL;
+  reloadFile?: string;
   diagnose?: typeof doctor;
 }
 
 export async function startSetup(options: SetupOptions) {
   const { envFile, node, entry, env, runHost, assets, diagnose = doctor } = options;
+  const reloadFile = options.reloadFile ?? catalystReloadFile({ ...env, DOTENV_CONFIG_PATH: envFile });
   const token = randomBytes(32).toString("hex");
   const launch = launchConfig(node, entry, envFile);
+  const hostTimeouts = { startupTimeoutSec: HOST_STARTUP_TIMEOUT_SEC, toolTimeoutSec: HOST_TOOL_TIMEOUT_SEC };
   const files = new Map(await Promise.all(Object.entries(staticFiles).map(async ([name, type]) => {
     const data = await readFile(new URL(name, assets));
     const html = name === "index.html";
@@ -64,6 +69,12 @@ export async function startSetup(options: SetupOptions) {
   let editing = false;
   let registering = false;
   let diagnosing = false;
+  const hostStatus = async (host: "codex" | "claude") => {
+    try { return await readHostStatus(host, launch, runHost, env); }
+    catch (error) {
+      return { configured: false, entryMatches: false, startupTimeoutSec: null, toolTimeoutSec: null, needsRepair: false, message: error instanceof Error ? error.message : "Host status is unavailable." };
+    }
+  };
 
   async function route(req: IncomingMessage, res: ServerResponse) {
     res.setHeader("Cache-Control", "no-store");
@@ -84,7 +95,12 @@ export async function startSetup(options: SetupOptions) {
       throw new SetupError(403, "Reload the local setup page.");
     }
     if (url === "/api/config" && req.method === "GET") {
-      json(res, 200, { ...await configState(envFile, env), envFile, launch });
+      json(res, 200, { ...await configState(envFile, env), envFile, launch, hostTimeouts });
+      return;
+    }
+    if (url === "/api/hosts" && req.method === "GET") {
+      const [codex, claude] = await Promise.all([hostStatus("codex"), hostStatus("claude")]);
+      json(res, 200, { codex, claude });
       return;
     }
     if (req.method === "POST") {
@@ -94,7 +110,7 @@ export async function startSetup(options: SetupOptions) {
         editing = true;
         try {
           await saveConfig(envFile, body.revision, body.values);
-          json(res, 200, { ...await configState(envFile, env), envFile, launch });
+          json(res, 200, { ...await configState(envFile, env), envFile, launch, hostTimeouts });
         } finally { editing = false; }
         return;
       }
@@ -110,9 +126,15 @@ export async function startSetup(options: SetupOptions) {
         registering = true;
         try {
           await requireEntry(entry);
-          const status = await registerHost(body.host, launch, runHost);
-          json(res, 200, { status });
+          const result = await registerHost(body.host, launch, runHost, { repair: body.repair === true, env });
+          json(res, 200, result);
         } finally { registering = false; }
+        return;
+      }
+      if (url === "/api/reload") {
+        await requireEntry(entry);
+        await requestConfigReload(reloadFile);
+        json(res, 200, { status: "requested" });
         return;
       }
     }

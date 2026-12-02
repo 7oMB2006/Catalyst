@@ -14,7 +14,8 @@ Local OCR is a separate choice where macOS Swift/Vision is available.
 | Provider | Text, images and video | Audio transcription | Catalyst validation |
 | --- | --- | --- | --- |
 | Gemini | Set `GEMINI_VIDEO_MODEL` to a model your account can call for the required inputs. The template shows [`gemini-3.5-flash-lite`](https://aistudio.google.com/docs/models/gemini-3.5-flash-lite), whose API documents text, image, video and audio input and structured output. | Catalyst prompts the same model to transcribe extracted audio. | The Gemini adapter and native image-note request shape have SDK/mock coverage. The example model has no recorded live Catalyst check; verify the workflows you intend to use. |
-| StepFun | `step-3.7-flash` through the Open Platform or Step Plan adapter. Use the base URL matching the key. | `stepaudio-2.5-asr` through the selected StepFun endpoint. | [Live video and ASR checks](./validation.md) are recorded. [Native image-note schema](#2026-11-07--image-note-native-structured-output) was tested on Step Plan with `step-3.7-flash`. |
+| StepFun | `step-5`, `step-5-preview` and `step-3.7-flash` through the Open Platform or Step Plan adapter. Use the base URL matching the key. | `stepaudio-2.5-asr` through the selected StepFun endpoint; the Open Platform preset also offers `stepaudio-3-asr-max`. | [Live video and ASR checks](./validation.md) are recorded for `step-3.7-flash` / `stepaudio-2.5-asr`. [Native image-note schema](#2026-11-07--image-note-native-structured-output) was tested on Step Plan with `step-3.7-flash`; `step-5-preview` has a recorded Step Plan video compatibility check. `step-5` is listed by the current official API and Step Plan documentation but has no recorded Catalyst live check. |
+| Custom | Set `CUSTOM_BASE_URL` and `CUSTOM_VIDEO_MODEL` for an OpenAI-compatible Chat Completions endpoint. Images and video are sent as inline data URLs. | Set `CUSTOM_ASR_MODEL` for an OpenAI-compatible `/audio/transcriptions` endpoint under the same base URL. | Adapter and mock coverage verifies request routing, model selection, optional bearer authentication and multipart ASR. The endpoint must support the input formats and native JSON Schema used by the requested workflow. |
 
 `npm run doctor` checks local dependencies and credential presence. To verify
 the configured model and endpoint, run a small real read for each capability
@@ -28,6 +29,9 @@ overrides are unset, StepFun uses `step-3.7-flash` for analysis and
 `stepaudio-2.5-asr` for transcription. Gemini uses `gemini-2.5-flash` if
 `GEMINI_VIDEO_MODEL` is unset. Set the Gemini model ID explicitly because
 [Google has deprecated `gemini-2.5-flash`](https://aistudio.google.com/docs/deprecations#gemini-2.5-flash-models).
+The `custom` provider has no model defaults: `CUSTOM_BASE_URL`,
+`CUSTOM_VIDEO_MODEL` and `CUSTOM_ASR_MODEL` must be set explicitly.
+`CUSTOM_API_KEY` is optional for local services.
 
 ## Status vocabulary
 
@@ -107,7 +111,7 @@ accuracy. Model defaults remain unchanged. Gemini has SDK and mock coverage for
 the request fields below; its live endpoint has not been validated.
 
 The default note visual stage passes `responseJsonSchema` to
-`analyzeImagesWithProvider`. StepFun sends
+`analyzeImagesWithProvider`. StepFun and Custom send
 `response_format: { type: "json_schema", json_schema: { name: "image_response", strict: true, schema: ... } }`;
 Gemini sets `responseMimeType: "application/json"` and `responseJsonSchema`.
 The internal response is exactly `{"observations":["..."]}`: one nonempty string

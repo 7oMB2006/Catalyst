@@ -10,8 +10,25 @@ const checks = document.querySelector("#checks");
 const snippet = document.querySelector("#snippet");
 const copy = document.querySelector("#copy");
 const hostButtons = [...document.querySelectorAll("[data-host]")];
+const hostRepairButtons = [...document.querySelectorAll("[data-host-repair]")];
 const show = (target, message, state = "") => { target.textContent = message; target.dataset.state = state; };
 let current;
+
+const STEPFUN_BASE_PRESETS = [
+  { id: "api", label: "API 直调", url: "https://api.stepfun.com/v1", note: "开放平台默认地址", videoModel: "step-5", asrModel: "stepaudio-2.5-asr" },
+  { id: "step_plan", label: "Step Plan", url: "https://api.stepfun.com/step_plan/v1", note: "Step Plan Credit 通道", videoModel: "step-5", asrModel: "stepaudio-2.5-asr" },
+];
+const STEPFUN_MODEL_PRESETS = {
+  video: [
+    { value: "step-5", label: "step-5", note: "正式版旗舰，API 与 Step Plan 均可", channels: ["api", "step_plan"] },
+    { value: "step-5-preview", label: "step-5-preview", note: "预览版旗舰，API 与 Step Plan 均可", channels: ["api", "step_plan"] },
+    { value: "step-3.7-flash", label: "step-3.7-flash", note: "高速多模态，API 与 Step Plan 均可", channels: ["api", "step_plan"] },
+  ],
+  asr: [
+    { value: "stepaudio-2.5-asr", label: "stepaudio-2.5-asr", note: "默认转写模型，API 与 Step Plan 均可", channels: ["api", "step_plan"] },
+    { value: "stepaudio-3-asr-max", label: "stepaudio-3-asr-max", note: "开放平台已验证的转写模型", channels: ["api"] },
+  ],
+};
 
 // Project a series of terrain profiles from back to front. The opaque fill on
 // each profile hides the lines behind the ridge, like a relief print.
@@ -71,14 +88,82 @@ async function api(route, body) {
   return result;
 }
 
+function closePresetPanels() {
+  for (const button of document.querySelectorAll("[data-preset-toggle]")) {
+    button.setAttribute("aria-expanded", "false");
+    document.getElementById(button.dataset.presetToggle).hidden = true;
+  }
+}
+
+function stepfunChannel() {
+  const value = form.elements.namedItem("STEPFUN_BASE_URL").value.trim().replace(/\/+$/, "");
+  return STEPFUN_BASE_PRESETS.find((preset) => preset.url === value)?.id;
+}
+
+function renderPresetPanel(panel, items, selected, choose) {
+  panel.replaceChildren();
+  if (!items.length) {
+    const empty = document.createElement("p");
+    empty.className = "preset-empty";
+    empty.textContent = "当前地址没有匹配的预设，仍可手动填写模型名。";
+    panel.append(empty);
+    return;
+  }
+  for (const item of items) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "preset-option";
+    button.dataset.value = item.value;
+    button.classList.toggle("is-active", item.value === selected);
+    const label = document.createElement("strong");
+    label.textContent = item.label;
+    const note = document.createElement("span");
+    note.textContent = item.note;
+    button.append(label, note);
+    button.addEventListener("click", () => choose(item));
+    panel.append(button);
+  }
+}
+
+function renderStepfunPresets() {
+  const channel = stepfunChannel();
+  const baseUrl = form.elements.namedItem("STEPFUN_BASE_URL");
+  const videoModel = form.elements.namedItem("STEPFUN_VIDEO_MODEL");
+  const asrModel = form.elements.namedItem("STEPFUN_ASR_MODEL");
+  renderPresetPanel(document.querySelector("#stepfun-base-presets"), STEPFUN_BASE_PRESETS.map((preset) => ({
+    value: preset.url, label: preset.label, note: preset.note, preset,
+  })), baseUrl.value.trim().replace(/\/+$/, ""), (item) => {
+    const preset = item.preset;
+    baseUrl.value = preset.url;
+    videoModel.value = preset.videoModel;
+    asrModel.value = preset.asrModel;
+    form.dispatchEvent(new Event("input", { bubbles: true }));
+    renderStepfunPresets();
+    closePresetPanels();
+  });
+  for (const [kind, input, panel] of [["video", videoModel, "#stepfun-video-presets"], ["asr", asrModel, "#stepfun-asr-presets"]]) {
+    const items = STEPFUN_MODEL_PRESETS[kind].filter((preset) => !channel || preset.channels.includes(channel));
+    renderPresetPanel(document.querySelector(panel), items, input.value.trim(), (item) => {
+      input.value = item.value;
+      form.dispatchEvent(new Event("input", { bubbles: true }));
+      renderStepfunPresets();
+      closePresetPanels();
+    });
+  }
+}
+
 function syncProvider() {
   document.querySelector("#provider-prompt").hidden = Boolean(provider.value);
-  for (const name of ["gemini", "stepfun"]) {
+  for (const name of ["gemini", "stepfun", "custom"]) {
     const group = document.querySelector("#" + name + "-fields");
     group.hidden = provider.value !== name;
     for (const field of group.querySelectorAll("input")) field.disabled = group.hidden;
   }
   form.elements.namedItem("GEMINI_VIDEO_MODEL").required = provider.value === "gemini";
+  form.elements.namedItem("CUSTOM_BASE_URL").required = provider.value === "custom";
+  form.elements.namedItem("CUSTOM_VIDEO_MODEL").required = provider.value === "custom";
+  form.elements.namedItem("CUSTOM_ASR_MODEL").required = provider.value === "custom";
+  renderStepfunPresets();
 }
 
 function fill(data) {
@@ -86,7 +171,7 @@ function fill(data) {
   for (const [key, value] of Object.entries(data.values)) {
     form.elements.namedItem(key).value = value;
   }
-  for (const name of ["gemini", "stepfun"]) {
+  for (const name of ["gemini", "stepfun", "custom"]) {
     const key = name.toUpperCase() + "_API_KEY";
     form.elements.namedItem(key).value = "";
     document.querySelector("#" + name + "-key").textContent = data.configured[key] ? "已配置 · 留空保留" : "未配置";
@@ -95,6 +180,35 @@ function fill(data) {
   document.querySelector("#draft").hidden = true;
   document.querySelector("#location").textContent = data.envFile;
   snippet.textContent = JSON.stringify({ mcpServers: { catalyst: data.launch } }, null, 2);
+  if (data.hostTimeouts) {
+    document.querySelector("#host-timeouts").textContent = `宿主启动超时 ${data.hostTimeouts.startupTimeoutSec} 秒 · 工具超时 ${data.hostTimeouts.toolTimeoutSec} 秒`;
+  }
+  refreshHostStatuses();
+}
+
+function renderHostStatus(host, status) {
+  const meta = document.querySelector(`#${host}-host-meta`);
+  const repair = document.querySelector(`[data-host-repair="${host}"]`);
+  if (!status.configured) {
+    meta.textContent = status.message || "尚未接入。";
+    repair.hidden = true;
+    return;
+  }
+  const timeout = status.toolTimeoutSec == null ? "未设置" : `${Math.round(status.toolTimeoutSec)} 秒`;
+  meta.textContent = status.needsRepair
+    ? `已接入，但工具超时 ${timeout}，低于推荐值。`
+    : `已接入 · 启动超时 ${Math.round(status.startupTimeoutSec ?? 0)} 秒 · 工具超时 ${timeout}`;
+  repair.hidden = !status.needsRepair;
+}
+
+async function refreshHostStatuses() {
+  try {
+    const statuses = await api("hosts");
+    renderHostStatus("codex", statuses.codex);
+    renderHostStatus("claude", statuses.claude);
+  } catch (error) {
+    show(hostStatus, error.message, "error");
+  }
 }
 
 function changedValues() {
@@ -108,7 +222,28 @@ function changedValues() {
 
 form.addEventListener("input", event => {
   if (event.target.name === "CODEX_VIDEO_PROVIDER") syncProvider();
+  if (["STEPFUN_BASE_URL", "STEPFUN_VIDEO_MODEL", "STEPFUN_ASR_MODEL"].includes(event.target.name)) renderStepfunPresets();
   document.querySelector("#draft").hidden = !Object.keys(changedValues()).length;
+});
+
+for (const button of document.querySelectorAll("[data-preset-toggle]")) {
+  button.addEventListener("click", () => {
+    const panel = document.getElementById(button.dataset.presetToggle);
+    const open = panel.hidden;
+    closePresetPanels();
+    if (open) {
+      renderStepfunPresets();
+      panel.hidden = false;
+      button.setAttribute("aria-expanded", "true");
+    }
+  });
+}
+
+document.addEventListener("click", event => {
+  if (!event.target.closest(".preset-field")) closePresetPanels();
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape") closePresetPanels();
 });
 form.addEventListener("submit", async event => {
   event.preventDefault();
@@ -119,7 +254,7 @@ form.addEventListener("submit", async event => {
   try {
     fill(await api("config", { revision: current.revision, values }));
     checks.hidden = true;
-    show(settingsStatus, "已保存。重启 Catalyst 连接后生效。", "ok");
+    show(settingsStatus, "已保存。点击「重载 Catalyst」后生效。", "ok");
   } catch (error) { show(settingsStatus, error.message, "error"); }
   finally { editor.disabled = false; }
 });
@@ -144,20 +279,37 @@ document.querySelector("#doctor").addEventListener("click", async () => {
   finally { editor.disabled = false; }
 });
 
-for (const button of hostButtons) {
-  button.addEventListener("click", async () => {
-    const host = button.dataset.host;
-    const name = host === "codex" ? "Codex" : "Claude Code";
-    for (const other of hostButtons) other.disabled = true;
-    show(hostStatus, "正在接入 " + name + "…");
-    try {
-      const result = await api("hosts", { host });
-      show(hostStatus, result.status === "already-registered" ? name + " 已指向这份配置。"
-        : "已接入 " + name + "。请在宿主中重新启动连接。", "ok");
-    } catch (error) { show(hostStatus, error.message, "error"); }
-    finally { for (const other of hostButtons) other.disabled = false; }
-  });
+document.querySelector("#reload").addEventListener("click", async () => {
+  const button = document.querySelector("#reload");
+  const status = document.querySelector("#reload-status");
+  button.disabled = true;
+  show(status, "正在发送重载请求…");
+  try {
+    await api("reload", {});
+    show(status, "重载请求已发送。运行中的 Catalyst 会自动应用新配置，宿主连接无需重启。", "ok");
+  } catch (error) {
+    show(status, error.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+});
+
+async function hostAction(host, repair = false) {
+  const name = host === "codex" ? "Codex" : "Claude Code";
+  for (const button of [...hostButtons, ...hostRepairButtons]) button.disabled = true;
+  show(hostStatus, repair ? `正在修复 ${name} 超时…` : `正在接入 ${name}…`);
+  try {
+    const result = await api("hosts", { host, repair });
+    if (result.status === "already-registered") show(hostStatus, `${name} 已指向这份配置，超时设置正常。`, "ok");
+    else if (result.status === "needs-repair") show(hostStatus, `${name} 已接入，但需要修复宿主超时。`, "error");
+    else show(hostStatus, `${name} 配置已更新。请在宿主中重新连接 Catalyst。`, "ok");
+    await refreshHostStatuses();
+  } catch (error) { show(hostStatus, error.message, "error"); }
+  finally { for (const button of [...hostButtons, ...hostRepairButtons]) button.disabled = false; }
 }
+
+for (const button of hostButtons) button.addEventListener("click", () => hostAction(button.dataset.host));
+for (const button of hostRepairButtons) button.addEventListener("click", () => hostAction(button.dataset.hostRepair, true));
 
 copy.addEventListener("click", async () => {
   const status = document.querySelector("#copy-status");

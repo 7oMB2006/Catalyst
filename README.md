@@ -71,13 +71,16 @@ Choose capabilities based on what Catalyst needs to read. These settings control
 | Example setup | How models share the work | Catalyst validation |
 | --- | --- | --- |
 | Gemini | A multimodal model handles text, images, video, and extracted audio. Catalyst uses the same model to transcribe the audio. | The Gemini adapter is implemented. Native image-note Schema has SDK and mock coverage; verify the exact model and account in use. |
-| StepFun | `step-3.7-flash` handles text, images, and video; `stepaudio-2.5-asr` handles transcription. | Live video and ASR runs are recorded. Native image-note Schema was verified with this analysis model on Step Plan. |
+| StepFun | Setup presets include `step-5`, `step-5-preview` and `step-3.7-flash` for both API and Step Plan; `stepaudio-2.5-asr` is available for both, with `stepaudio-3-asr-max` on the direct API. | Live Catalyst checks are recorded for `step-3.7-flash` / `stepaudio-2.5-asr`; `step-5-preview` has a Step Plan video compatibility record. Verify `step-5` with your account before production use. |
+| Custom | Set any OpenAI-compatible base URL plus separate `CUSTOM_VIDEO_MODEL` and `CUSTOM_ASR_MODEL` values. `CUSTOM_API_KEY` is optional. | Mock coverage verifies Chat Completions, inline image/video input, native JSON Schema and multipart transcription routing. Verify the exact endpoint and models you plan to use. |
 
 Use [`.env.example`](./.env.example) as a template and enable one configuration block in your local `.env`. The selected provider handles text, vision, and transcription for that server process. See [model setup and compatibility](./docs/model-compatibility.md) for configuration and validation details.
 
 ## Start the MCP server
 
-For a local setup page, run `npm run setup` after building and open the printed loopback URL. The page saves model settings in the installation's `.env` (or the file specified by `DOTENV_CONFIG_PATH`), runs local dependency checks, and can register Catalyst in Codex or Claude Code at user scope when its CLI is on `PATH`. A different entry already named `catalyst` is left in place. For other hosts, copy the generated JSON and adapt it to the host's format. The registered entry includes paths only; the model credential stays in the local settings file. Reconnect Catalyst after saving settings.
+For a local setup page, run `npm run setup` after building and open the printed loopback URL. The page saves model settings in the installation's `.env` (or the file specified by `DOTENV_CONFIG_PATH`), runs local dependency checks, and can register Catalyst in Codex or Claude Code at user scope when its CLI is on `PATH`. A different entry already named `catalyst` is left in place. For other hosts, copy the generated JSON and adapt it to the host's format. The registered entry includes paths only; the model credential stays in the local settings file. After saving, click **Reload Catalyst**; a running MCP process applies the file without restarting the host connection.
+
+Catalyst registers Codex with `startup_timeout_sec = 120` and `tool_timeout_sec = 1900`, and Claude Code with a per-server `timeout = 1900000` milliseconds. The setup page shows detected host timeouts and offers a repair action when they are below the recommended values. Host timeout changes require reconnecting the host; ordinary `.env` changes use **Reload Catalyst**.
 
 To start the stdio server directly:
 

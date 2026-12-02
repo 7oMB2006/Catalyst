@@ -5,6 +5,7 @@ import { resolveXiaohongshuNote, acquireNoteImages } from "./adapters/xiaohongsh
 import { extractXiaohongshuShareUrl } from "./adapters/xiaohongshu.js";
 import { extractImageText } from "./image-analysis.js";
 import { analyzeImagesWithProvider, analyzeTextWithProvider, getConfiguredVideoProvider, redactSensitiveText } from "./video-analysis.js";
+import { configuredVideoModel, runWithProviderSnapshot } from "./provider-config.js";
 import { researchVideo } from "./research.js";
 import { collectNoteAnswer } from "./note-answer.js";
 import { createNoteVisualResponseSchema, parseNoteVisualObservations } from "./note-visual-output.js";
@@ -54,7 +55,7 @@ function evidence(source: XiaohongshuNoteSource, id: string, kind: NoteEvidence[
   return { id, kind, page, content: redactSensitiveText(content), source: { platform: "xiaohongshu", note_id: source.id, url: publicUrl(source.canonicalUrl), origin }, limitations };
 }
 
-export async function researchXiaohongshuNote(request: NoteResearchRequest, overrides: Partial<NoteDependencies> = {}, externalSignal?: AbortSignal): Promise<XiaohongshuResearchResult> {
+async function researchXiaohongshuNoteInner(request: NoteResearchRequest, overrides: Partial<NoteDependencies> = {}, externalSignal?: AbortSignal): Promise<XiaohongshuResearchResult> {
   const started = performance.now();
   const timeout = Number.isFinite(request.timeoutSeconds) && request.timeoutSeconds! >= 1 && request.timeoutSeconds! <= 600 ? request.timeoutSeconds! : 300;
   const controller = new AbortController();
@@ -183,7 +184,7 @@ export async function researchXiaohongshuNote(request: NoteResearchRequest, over
     if (!leaf.evidence.length) throw new NoteError("EVIDENCE_UNAVAILABLE", "No readable note body or requested image evidence was obtained.");
     if (leaf.evidence.reduce((size, item) => size + (item.content?.length ?? 0), 0) > 100_000) throw new NoteError("PAGE_WINDOW_REQUIRED", "The extracted content exceeds one request's text budget; select a smaller page range.");
     leaf.processing.provider = getConfiguredVideoProvider();
-    leaf.processing.model = leaf.processing.provider === "stepfun" ? process.env.STEPFUN_VIDEO_MODEL ?? "step-3.7-flash" : process.env.GEMINI_VIDEO_MODEL ?? "gemini-2.5-flash";
+    leaf.processing.model = configuredVideoModel();
     const raw = await run("analysis", () => deps.analyzeText(prompt(request, leaf!.evidence), context, request.language));
     const valid = collectNoteAnswer(raw, leaf);
     leaf.warnings.push("Model findings and page citations are not independently verified; OCR and visual observations may contain errors.");
@@ -206,4 +207,8 @@ export async function researchXiaohongshuNote(request: NoteResearchRequest, over
     }
   }
   return result;
+}
+
+export async function researchXiaohongshuNote(request: NoteResearchRequest, overrides: Partial<NoteDependencies> = {}, externalSignal?: AbortSignal): Promise<XiaohongshuResearchResult> {
+  return runWithProviderSnapshot(() => researchXiaohongshuNoteInner(request, overrides, externalSignal));
 }

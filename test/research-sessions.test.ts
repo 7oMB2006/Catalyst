@@ -253,6 +253,30 @@ test("compatibility normalizes StepFun's default language and ignores its unused
   }
 });
 
+test("custom provider compatibility includes its endpoint, reading model and ASR model", () => {
+  const keys = ["CODEX_VIDEO_PROVIDER", "CUSTOM_BASE_URL", "CUSTOM_VIDEO_MODEL", "CUSTOM_ASR_MODEL"] as const;
+  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  try {
+    Object.assign(process.env, {
+      CODEX_VIDEO_PROVIDER: "custom", CUSTOM_BASE_URL: "http://127.0.0.1:1234/v1",
+      CUSTOM_VIDEO_MODEL: "fixture-reader", CUSTOM_ASR_MODEL: "fixture-asr",
+    });
+    const baseline = sessionCompatibility();
+    process.env.CUSTOM_BASE_URL = "http://127.0.0.1:1234/v1/";
+    assert.equal(sessionCompatibility(), baseline);
+    process.env.CUSTOM_VIDEO_MODEL = "different-reader";
+    assert.notEqual(sessionCompatibility(), baseline);
+    process.env.CUSTOM_VIDEO_MODEL = "fixture-reader";
+    process.env.CUSTOM_ASR_MODEL = "different-asr";
+    assert.notEqual(sessionCompatibility(), baseline);
+  } finally {
+    for (const key of keys) {
+      const value = previous[key];
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+});
+
 test("a fresh Xiaohongshu access token is used for acquisition without changing or persisting source identity", async () => temporary(async (directory, store) => {
   const canonical = "https://www.xiaohongshu.com/explore/6aaaa3300000000025035966";
   const original = `${canonical}?xsec_token=original-private-access`, refreshed = `${canonical}?xsec_token=refreshed-private-access`;
@@ -311,6 +335,81 @@ test("a checkpoint write failure stops later costly windows and advertises only 
   assert.deepEqual(first.calls.acquired, [[0, 600], [600, 1200]]); assert.equal(first.calls.transcribed.length, 2); assert.equal(first.calls.media.length, 2); assert.equal(first.calls.text.length, 0);
   const durable = await store.load(idOf(result));
   assert.equal(durable.revision, 2); assert.deepEqual(durable.result.segments.map((segment) => segment.status), ["complete", "pending", "pending"]);
+  assert.deepEqual([...first.calls.created].sort(), [...first.calls.disposed].sort());
+}));
+
+test("a final checkpoint rejection returns a structured partial result with completed evidence", async () => temporary(async (_directory, store) => {
+  const save = store.save.bind(store);
+  let finalAttempts = 0;
+  store.save = async (record, revision) => {
+    if (record.result.status === "complete") {
+      finalAttempts++;
+      throw new ResearchSessionError("SESSION_IO_ERROR", "Fixture final checkpoint failure");
+    }
+    return save(record, revision);
+  };
+  const first = fixture();
+  const result = await startLongVideoResearch(REQUEST, { store, dependencies: first.deps });
+  assert.equal(result.status, "partial");
+  assert.equal(result.errors.filter((error) => error.code === "SESSION_SAVE_FAILED").length, 1);
+  assert.ok(result.analysis?.includes("A source observation"));
+  assert.ok(result.evidence.some((evidence) => evidence.kind !== "metadata"));
+  assert.equal(finalAttempts, 1);
+  assert.ok(result.session && result.session.revision > 0);
+  const durable = await store.load(idOf(result));
+  assert.equal(durable.revision, result.session.revision);
+  assert.notEqual(durable.result.status, "complete");
+  assert.deepEqual([...first.calls.created].sort(), [...first.calls.disposed].sort());
+}));
+
+test("checkpoint timeout settles and releases the session lock", { timeout: 10_000 }, async (t) => temporary(async (directory, store) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const save = store.save.bind(store);
+  let entered!: () => void;
+  const saving = new Promise<void>((resolve) => { entered = resolve; });
+  store.save = async (record, revision, options) => {
+    if (record.revision === 2) {
+      entered();
+      await new Promise<void>((resolve) => {
+        const signal = options?.signal;
+        if (signal?.aborted) resolve();
+        else signal?.addEventListener("abort", () => resolve(), { once: true });
+      });
+      throw new ResearchSessionError("SESSION_SAVE_ABORTED", "Fixture checkpoint cancellation");
+    }
+    return save(record, revision, options);
+  };
+  const first = fixture();
+  const running = startLongVideoResearch(REQUEST, { store, dependencies: first.deps });
+  const tracked = running.then((value) => ({ value }), (error) => ({ error }));
+  await saving;
+  t.mock.timers.tick(31_000);
+  const outcome = await tracked;
+  assert.ok("error" in outcome || "value" in outcome);
+  assert.ok(!(await fs.readdir(directory)).some((name) => name.endsWith(".lock")));
+  const sessions = await store.list();
+  assert.equal(sessions.length, 1);
+  assert.equal(sessions[0].revision, 1);
+  assert.deepEqual([...first.calls.created].sort(), [...first.calls.disposed].sort());
+  t.mock.timers.reset();
+}));
+
+test("external cancellation does not pre-abort the final checkpoint", { timeout: 10_000 }, async () => temporary(async (_directory, store) => {
+  const controller = new AbortController(), save = store.save.bind(store);
+  const signals: AbortSignal[] = [];
+  store.save = async (record, revision, options) => {
+    assert.ok(options?.signal);
+    signals.push(options.signal);
+    await save(record, revision, options);
+    if (record.revision === 1) controller.abort(new DOMException("Fixture stop after the first durable checkpoint", "AbortError"));
+  };
+  const first = fixture();
+  const result = await startLongVideoResearch(REQUEST, { store, dependencies: first.deps, signal: controller.signal });
+  assert.ok(signals.length >= 2);
+  assert.ok(signals.every((signal) => !signal.aborted));
+  assert.ok(result.session && result.session.revision >= 2);
+  const durable = await store.load(idOf(result));
+  assert.equal(durable.revision, result.session.revision);
   assert.deepEqual([...first.calls.created].sort(), [...first.calls.disposed].sort());
 }));
 

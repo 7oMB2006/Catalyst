@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { inspectDownloader } from "./acquisition.js";
+import { configuredCustomBaseUrl } from "./provider-config.js";
 
 const require = createRequire(import.meta.url);
 const ffmpegStatic = require("ffmpeg-static") as string | null;
@@ -109,8 +110,18 @@ export async function doctor(options: DoctorOptions = {}): Promise<DoctorReport>
   }
 
   const provider = (env.CODEX_VIDEO_PROVIDER ?? "stepfun").trim().toLowerCase();
-  if (!["stepfun", "gemini"].includes(provider)) {
-    checks.push({ id: "provider", status: "error", code: "PROVIDER_UNSUPPORTED", message: "CODEX_VIDEO_PROVIDER must be stepfun or gemini.", hint: "Choose a supported provider in the environment or .env file." });
+  if (!["stepfun", "gemini", "custom"].includes(provider)) {
+    checks.push({ id: "provider", status: "error", code: "PROVIDER_UNSUPPORTED", message: "CODEX_VIDEO_PROVIDER must be gemini, stepfun or custom.", hint: "Choose a supported provider in the environment or .env file." });
+  } else if (provider === "custom") {
+    let problem: string | undefined;
+    try {
+      configuredCustomBaseUrl(env);
+      if (!env.CUSTOM_VIDEO_MODEL?.trim()) problem = "CUSTOM_VIDEO_MODEL is required for the custom provider.";
+      else if (!env.CUSTOM_ASR_MODEL?.trim()) problem = "CUSTOM_ASR_MODEL is required for the custom provider.";
+    } catch (error) { problem = error instanceof Error ? error.message : "The custom provider configuration is invalid."; }
+    checks.push(problem
+      ? { id: "provider", status: "error", code: "PROVIDER_CONFIG_INVALID", message: problem, hint: "Set CUSTOM_BASE_URL, CUSTOM_VIDEO_MODEL and CUSTOM_ASR_MODEL; CUSTOM_API_KEY is optional for local services." }
+      : { id: "provider", status: "ok", code: "PROVIDER_CONFIGURED", message: "custom provider settings are configured; API access and balance were not tested." });
   } else {
     const present = configured(provider === "stepfun" ? env.STEPFUN_API_KEY : env.GEMINI_API_KEY);
     checks.push(present

@@ -86,6 +86,10 @@ syncBuiltinESMExports();
     assert.equal((longTool.inputSchema.properties?.segment_seconds as Record<string, unknown>).default, 600);
     const resumeTool = tools.find(tool => tool.name === "resume_long_video_research")!;
     assert.ok(resumeTool.outputSchema); assert.equal(resumeTool.inputSchema.properties?.question, undefined);
+    for (const name of ["analyze_video", "inspect_video_window", "analyze_bilibili_video"]) {
+      const tool = tools.find((entry) => entry.name === name)!;
+      assert.equal((tool.inputSchema.properties?.timeout_seconds as Record<string, unknown>).default, 240);
+    }
     for (const name of ["get_research_session", "resume_long_video_research", "delete_research_session"]) {
       const missing = CallToolResultSchema.parse(await client.callTool({ name, arguments: { session_id: unknown } }));
       assert.equal(missing.isError, true); assert.equal(JSON.parse(textContent(missing)).error.code, "SESSION_NOT_FOUND");
@@ -115,7 +119,11 @@ import { appendFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 const record = value => appendFileSync(process.env.CATALYST_TEST_REQUEST_LOG, JSON.stringify(value) + "\\n");
 const blocked = kind => { record({unexpected:kind}); throw new Error("Unexpected acquisition"); };
-cp.spawn = () => blocked("spawn"); cp.execFile = () => blocked("execFile"); syncBuiltinESMExports();
+const originalSpawn = cp.spawn;
+cp.spawn = (command, args, options) => command === process.execPath && Array.isArray(args) && args[0] === "-e"
+  ? originalSpawn(command, args, options)
+  : blocked("spawn");
+cp.execFile = () => blocked("execFile"); syncBuiltinESMExports();
 const json = value => new Response(JSON.stringify(value), {headers:{"Content-Type":"application/json"}});
 globalThis.fetch = async (input, init = {}) => {
   const url = new URL(typeof input === "string" ? input : input.url ?? input.toString());

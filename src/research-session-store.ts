@@ -5,9 +5,29 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 import type { LongVideoRequest, LongVideoResult } from "./long-video-contracts.js";
 import { longVideoResultSchema } from "./long-video-schema.js";
+import { ProcessExecutionError, runProcess } from "./process.js";
 
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_SESSIONS = 100;
+const SAVE_SCRIPT = `
+const fs = require('node:fs/promises');
+let input = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => { input += chunk; });
+process.stdin.on('end', async () => {
+  try {
+    const job = JSON.parse(input);
+    await fs.writeFile(job.temporary, job.content, { flag: 'wx', mode: 0o600 });
+    const handle = await fs.open(job.temporary, 'r+');
+    await handle.sync();
+    await handle.close();
+    process.stdout.write('prepared');
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
+});
+`;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const sessionName = (name: string) => name.endsWith(".json") && UUID.test(name.slice(0, -5));
 
@@ -21,6 +41,7 @@ export interface ResearchSessionRecord {
   request: LongVideoRequest;
   result: LongVideoResult;
 }
+export interface ResearchSessionSaveOptions { signal?: AbortSignal }
 export interface ResearchSessionSummary {
   id: string;
   revision: number;
@@ -36,7 +57,7 @@ export interface ResearchSessionSummary {
   total_segments: number;
 }
 export class ResearchSessionError extends Error {
-  constructor(public code: string, message: string) { super(message); this.name = "ResearchSessionError"; }
+  constructor(public code: string, message: string, public committed = false) { super(message); this.name = "ResearchSessionError"; }
 }
 
 const qualitySchema = z.object({
@@ -131,10 +152,11 @@ export class ResearchSessionStore {
       throw new ResearchSessionError("SESSION_IO_ERROR", "The research session could not be read.");
     }
   }
-  private async lockOwner(path: string): Promise<{ pid: number; token: string } | null> {
+  private async lockOwner(path: string): Promise<{ pid: number; token: string; released: boolean } | null> {
     try {
-      const value = JSON.parse(await this.readLocal(path, 1024)) as { pid?: unknown; token?: unknown };
-      return Number.isSafeInteger(value.pid) && Number(value.pid) > 0 && typeof value.token === "string" && UUID.test(value.token) ? { pid: Number(value.pid), token: value.token } : null;
+      const value = JSON.parse(await this.readLocal(path, 1024)) as { pid?: unknown; token?: unknown; released?: unknown };
+      return Number.isSafeInteger(value.pid) && Number(value.pid) > 0 && typeof value.token === "string" && UUID.test(value.token)
+        ? { pid: Number(value.pid), token: value.token, released: value.released === true } : null;
     } catch { return null; }
   }
   private dead(pid: number): boolean {
@@ -150,7 +172,7 @@ export class ResearchSessionStore {
     catch (error) { if (code(error) === "EEXIST") return false; throw error; }
     try {
       const owner = await this.lockOwner(path);
-      if (!owner || !this.dead(owner.pid)) return false;
+      if (!owner || (!owner.released && !this.dead(owner.pid))) return false;
       await fs.unlink(path); return true;
     } finally { await guard.close(); await fs.unlink(guardPath); }
   }
@@ -167,20 +189,61 @@ export class ResearchSessionStore {
       }
     }
     if (!handle) throw new ResearchSessionError("SESSION_BUSY", "The research session is in use.");
+    let created: Awaited<ReturnType<typeof fs.stat>> | undefined;
+    let initialized = false;
+    let actionSucceeded = false;
+    const markReleased = async () => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await fs.writeFile(path, JSON.stringify({ pid: process.pid, token, released: true }), { mode: 0o600 });
+          return true;
+        } catch {
+          if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+      }
+      return false;
+    };
     try {
       await handle.writeFile(JSON.stringify({ pid: process.pid, token })); await handle.sync();
-      return await action();
+      initialized = true;
+      created = await handle.stat();
+      const result = await action();
+      actionSucceeded = true;
+      return result;
     } finally {
-      await handle.close();
-      const owner = await this.lockOwner(path);
-      if (owner?.pid === process.pid && owner.token === token) await fs.unlink(path);
+      await handle.close().catch(() => undefined);
+      let current: Awaited<ReturnType<typeof fs.lstat>> | undefined;
+      let missing = false;
+      try { current = await fs.lstat(path); }
+      catch (error) {
+        if (code(error) === "ENOENT") missing = true;
+        else current = undefined;
+      }
+      const owner = await this.lockOwner(path).catch(() => null);
+      const ours = owner?.pid === process.pid && owner.token === token;
+      const sameFile = !!created && !!current && current.dev === created.dev && current.ino === created.ino;
+      if (missing) {
+        // Nothing to release.
+      } else if (!current) {
+        if (ours && !await markReleased()) throw new ResearchSessionError("SESSION_LOCK_RELEASE_FAILED", "The research session lock could not be released or marked for recovery.", actionSucceeded);
+      } else if (sameFile || (!created && (ours || (!initialized && !owner)))) {
+        try { await fs.unlink(path); }
+        catch (error) {
+          if (code(error) !== "ENOENT" && (sameFile || (!created && ours)) && !await markReleased()) {
+            throw new ResearchSessionError("SESSION_LOCK_RELEASE_FAILED", "The research session lock could not be removed or marked for recovery.", actionSucceeded);
+          }
+        }
+      }
     }
   }
   /** Hold this lock across load, work and every save. save() intentionally does not reacquire it. */
   async withLock<T>(id: string, action: () => Promise<T>): Promise<T> {
     checkId(id); return this.fileLock(`${id}.lock`, action);
   }
-  async save(record: ResearchSessionRecord, expectedRevision: number | null): Promise<void> {
+  async save(record: ResearchSessionRecord, expectedRevision: number | null, options: ResearchSessionSaveOptions = {}): Promise<void> {
+    const signal = options.signal;
+    const aborted = () => { if (signal?.aborted) throw new ResearchSessionError("SESSION_SAVE_ABORTED", "The research session save was cancelled before commit."); };
+    aborted();
     checkId(record.id); const parsed = parseRecord(record, record.id);
     if (expectedRevision !== null && (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1)) throw new ResearchSessionError("SESSION_CONFLICT", "Supply the previous positive session revision.");
     if (parsed.revision !== (expectedRevision ?? 0) + 1) throw new ResearchSessionError("SESSION_CONFLICT", "A saved session revision must advance by exactly one.");
@@ -188,26 +251,46 @@ export class ResearchSessionStore {
     if (Buffer.byteLength(content) > MAX_BYTES) throw new ResearchSessionError("SESSION_TOO_LARGE", "The research session exceeds the 8 MiB local record limit.");
     await this.ensureDirectory();
     const save = async () => {
+      aborted();
       let previous: ResearchSessionRecord | undefined;
       try { previous = await this.load(record.id); }
       catch (error) { if (!(error instanceof ResearchSessionError) || error.code !== "SESSION_NOT_FOUND") throw error; }
       if ((expectedRevision === null && previous) || (expectedRevision !== null && previous?.revision !== expectedRevision)) throw new ResearchSessionError("SESSION_CONFLICT", "The research session changed. Reload it before saving.");
       if (previous && previous.created_at !== parsed.created_at) throw new ResearchSessionError("SESSION_CONFLICT", "A research session's creation time cannot change.");
       if (!previous && (await fs.readdir(this.directory)).filter(sessionName).length >= MAX_SESSIONS) throw new ResearchSessionError("SESSION_LIMIT_REACHED", "The local store already contains 100 research sessions. Delete an old session before saving another.");
+      aborted();
       const temporary = join(this.directory, `.${record.id}.${randomUUID()}.tmp`);
-      let handle: Awaited<ReturnType<typeof fs.open>> | undefined;
+      const target = join(this.directory, `${record.id}.json`);
       try {
-        handle = await fs.open(temporary, "wx", 0o600); await handle.writeFile(content); await handle.sync(); await handle.close(); handle = undefined;
-        await fs.rename(temporary, join(this.directory, `${record.id}.json`));
+        try {
+          await runProcess(process.execPath, ["-e", SAVE_SCRIPT], {
+            input: JSON.stringify({ temporary, content }),
+            timeout: 30_000,
+            signal,
+            maxBuffer: 64 * 1024,
+            windowsHide: true,
+          });
+        } catch (error) {
+          if (signal?.aborted) throw new ResearchSessionError("SESSION_SAVE_ABORTED", "The research session save was cancelled before commit.");
+          if (error instanceof ProcessExecutionError && error.code === "ETIMEDOUT") {
+            throw new ResearchSessionError("SESSION_SAVE_TIMEOUT", "The research session save did not prepare its snapshot within its deadline.");
+          }
+          throw error;
+        }
+        aborted();
+        // Only the lock-owning process performs the commit, so a cancelled helper
+        // can never rename a stale snapshot after the session lock is released.
+        await fs.rename(temporary, target);
       } finally {
-        if (handle) await handle.close();
-        await fs.unlink(temporary).catch((error: unknown) => { if (code(error) !== "ENOENT") throw error; });
+        await fs.unlink(temporary).catch(() => undefined);
       }
     };
     try {
       // Different new sessions can be created concurrently; serialize the capacity check.
       if (expectedRevision === null) await this.fileLock("catalog.lock", save); else await save();
     } catch (error) {
+      if (error instanceof ResearchSessionError && error.code === "SESSION_LOCK_RELEASE_FAILED" && error.committed) return;
+      if (signal?.aborted && !(error instanceof ResearchSessionError)) throw new ResearchSessionError("SESSION_SAVE_ABORTED", "The research session save was cancelled before commit.");
       if (error instanceof ResearchSessionError) throw error;
       throw new ResearchSessionError("SESSION_IO_ERROR", "The research session could not be saved atomically.");
     }

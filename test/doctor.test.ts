@@ -48,6 +48,34 @@ test("doctor reports a placeholder credential and old Node as unavailable", asyn
   assert.equal(report.checks.find((check) => check.id === "ejs")?.status, "warning");
 });
 
+test("doctor accepts a local custom provider without requiring an API key", async () => {
+  const report = await doctor({
+    nodeVersion: "24.0.0",
+    env: {
+      CODEX_VIDEO_PROVIDER: "custom", CUSTOM_BASE_URL: "http://127.0.0.1:1234/v1",
+      CUSTOM_VIDEO_MODEL: "fixture-reader", CUSTOM_ASR_MODEL: "fixture-asr",
+      FFMPEG_PATH: "/fixtures/ffmpeg", YTDLP_PATH: "/fixtures/yt-dlp",
+    },
+    run: healthyProbe,
+  });
+  assert.equal(report.ok, true);
+  assert.equal(report.checks.find((check) => check.id === "provider")?.code, "PROVIDER_CONFIGURED");
+});
+
+test("doctor reports incomplete custom provider settings before any provider request", async () => {
+  const report = await doctor({
+    nodeVersion: "24.0.0",
+    env: {
+      CODEX_VIDEO_PROVIDER: "custom", CUSTOM_BASE_URL: "http://127.0.0.1:1234/v1",
+      CUSTOM_VIDEO_MODEL: "fixture-reader", FFMPEG_PATH: "/fixtures/ffmpeg", YTDLP_PATH: "/fixtures/yt-dlp",
+    },
+    run: healthyProbe,
+  });
+  assert.equal(report.ok, false);
+  assert.equal(report.checks.find((check) => check.id === "provider")?.code, "PROVIDER_CONFIG_INVALID");
+  assert.match(report.checks.find((check) => check.id === "provider")?.message ?? "", /CUSTOM_ASR_MODEL/);
+});
+
 test("local version probes have a deadline and do not expose child stderr", async () => {
   const success = await probeVersion(process.execPath, ["-e", "console.log('fixture-version')"]);
   assert.deepEqual(success, { ok: true, stdout: "fixture-version" });

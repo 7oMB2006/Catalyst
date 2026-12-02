@@ -5,10 +5,22 @@ import { promises as fs } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
-import { execFile as execFileCallback } from "node:child_process";
+import {
+  configuredAsrModel,
+  configuredCustomBaseUrl,
+  configuredStepfunBaseUrl,
+  configuredVideoModel,
+  normalizeVideoProvider,
+  providerEnvironment,
+  runWithProviderSnapshot,
+  sensitiveSecrets,
+  type VideoProvider,
+} from "./provider-config.js";
+import { runProcess } from "./process.js";
+import { redactCredentialPatterns } from "./redaction.js";
 
-const execFile = promisify(execFileCallback);
+export type { VideoProvider } from "./provider-config.js";
+
 const require = createRequire(import.meta.url);
 const ffmpegStatic = require("ffmpeg-static") as string | null;
 const PROCESSING_TIMEOUT_MS = 5 * 60 * 1000;
@@ -16,18 +28,24 @@ const SUPPORTED_VIDEO_EXTENSIONS = new Set([".mp4", ".mov", ".avi", ".mkv", ".we
 const SUPPORTED_MEDIA_EXTENSIONS = new Set([...SUPPORTED_VIDEO_EXTENSIONS, ".m4a", ".mp3", ".wav", ".aac", ".ogg"]);
 
 export type MediaDetail = "low" | "default";
-export type VideoProvider = "gemini" | "stepfun";
 
 export interface ProviderOptions { context?: ExecutionContext; language?: string }
 export interface ImageProviderOptions extends ProviderOptions { responseJsonSchema?: Record<string, unknown> }
 
 export function redactSensitiveText(value: string): string {
-  let safe = value;
-  for (const [key, secret] of Object.entries(process.env)) {
-    if (/(?:KEY|TOKEN|SECRET|PASSWORD|COOKIE)/i.test(key) && secret && secret.length > 5) safe = safe.split(secret).join("[redacted]");
-  }
-  return safe.replace(/https?:\/\/[^\s<>"']+/g, (text) => {
-    try { const url = new URL(text); url.username = ""; url.password = ""; if (url.search) url.search = "?[query-redacted]"; url.hash = ""; return url.toString(); } catch { return "[url-redacted]"; }
+  const redact = (text: string) => {
+    let safe = text;
+    for (const secret of sensitiveSecrets()) safe = safe.replaceAll(secret, "[redacted]");
+    return redactCredentialPatterns(safe, "[redacted]");
+  };
+  return redact(value).replace(/https?:\/\/[^\s<>"']+/g, (text) => {
+    try {
+      const url = new URL(text);
+      url.username = ""; url.password = ""; url.pathname = redact(url.pathname);
+      if (url.search) url.search = "?[query-redacted]";
+      url.hash = "";
+      return url.toString();
+    } catch { return "[url-redacted]"; }
   });
 }
 
@@ -40,7 +58,7 @@ function remaining(context?: ExecutionContext): number | undefined {
 }
 
 async function runFfmpeg(args: string[], context?: ExecutionContext): Promise<void> {
-  await execFile(getFfmpegPath(), args, { signal: context?.signal, timeout: remaining(context), maxBuffer: 4 * 1024 * 1024 });
+  await runProcess(getFfmpegPath(), args, { signal: context?.signal, timeout: remaining(context), maxBuffer: 4 * 1024 * 1024, windowsHide: true });
 }
 
 export interface AnalysisRequest {
@@ -52,9 +70,7 @@ export interface AnalysisRequest {
 }
 
 function selectedProvider(): VideoProvider {
-  const value = (process.env.CODEX_VIDEO_PROVIDER ?? "stepfun").trim().toLowerCase();
-  if (value === "gemini" || value === "stepfun") return value;
-  throw new Error("CODEX_VIDEO_PROVIDER must be stepfun or gemini.");
+  return normalizeVideoProvider(providerEnvironment().CODEX_VIDEO_PROVIDER);
 }
 
 export function getConfiguredVideoProvider(): VideoProvider {
@@ -111,7 +127,7 @@ async function waitForFile(ai: GoogleGenAI, name: string, context?: ExecutionCon
       return { uri: current.uri, mimeType: current.mimeType };
     }
     if (current.state === FileState.FAILED) {
-      throw new Error(`Gemini could not process the video: ${current.error?.message ?? "unknown processing error"}`);
+      throw new Error(`Gemini could not process the video: ${redactSensitiveText(current.error?.message ?? "unknown processing error")}`);
     }
     await delay(Math.min(2_000, Math.max(1, deadline - Date.now())), undefined, { signal: context?.signal });
   }
@@ -119,7 +135,7 @@ async function waitForFile(ai: GoogleGenAI, name: string, context?: ExecutionCon
 }
 
 export function getFfmpegPath(): string {
-  const executable = process.env.FFMPEG_PATH ?? ffmpegStatic;
+  const executable = providerEnvironment().FFMPEG_PATH ?? ffmpegStatic;
   if (!executable) {
     throw new Error("ffmpeg-static did not provide an executable. Set FFMPEG_PATH to a working ffmpeg executable.");
   }
@@ -229,7 +245,7 @@ async function inlineImage(filename: string, context?: ExecutionContext): Promis
 }
 
 /** Inline image inputs use a separate path from video/audio upload and transcription. */
-export async function analyzeImagesWithProvider(paths: string[], prompt: string, options: ImageProviderOptions = {}): Promise<string> {
+async function analyzeImagesWithProviderInner(paths: string[], prompt: string, options: ImageProviderOptions = {}): Promise<string> {
   const left = remaining(options.context) ?? PROCESSING_TIMEOUT_MS;
   if (!paths.length || paths.length > 4) throw Object.assign(new Error("An image request must contain between one and four pages."), { code: "RESOURCE_LIMIT" });
   const context: ExecutionContext = {
@@ -246,17 +262,19 @@ export async function analyzeImagesWithProvider(paths: string[], prompt: string,
     images.push(input);
   }
   const effective = { ...options, context };
-  if (selectedProvider() === "stepfun") {
-    return analyzeContentWithStepfun([
+  const provider = selectedProvider();
+  if (provider === "stepfun" || provider === "custom") {
+    const analyze = provider === "stepfun" ? analyzeContentWithStepfun : analyzeContentWithCustom;
+    return analyze([
       { type: "text", text: prompt },
       ...images.map((input) => ({ type: "image_url", image_url: { url: `data:${input.mimeType};base64,${input.data}` } })),
     ], effective, options.responseJsonSchema);
   }
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = providerEnvironment().GEMINI_API_KEY;
   if (!apiKey) throw new Error("GEMINI_API_KEY is not configured for image research.");
   const ai = new GoogleGenAI({ apiKey });
   const response = await ai.models.generateContent({
-    model: process.env.GEMINI_VIDEO_MODEL ?? "gemini-2.5-flash",
+    model: providerEnvironment().GEMINI_VIDEO_MODEL ?? "gemini-2.5-flash",
     config: {
       abortSignal: context.signal,
       ...(options.responseJsonSchema === undefined ? {} : { responseMimeType: "application/json", responseJsonSchema: options.responseJsonSchema }),
@@ -267,13 +285,18 @@ export async function analyzeImagesWithProvider(paths: string[], prompt: string,
   return response.text;
 }
 
-export async function analyzeMediaWithProvider(mediaPath: string, prompt: string, mediaDetail: MediaDetail = "default", options: ProviderOptions = {}): Promise<string> {
+export async function analyzeImagesWithProvider(paths: string[], prompt: string, options: ImageProviderOptions = {}): Promise<string> {
+  return runWithProviderSnapshot(() => analyzeImagesWithProviderInner(paths, prompt, options));
+}
+
+async function analyzeMediaWithProviderInner(mediaPath: string, prompt: string, mediaDetail: MediaDetail = "default", options: ProviderOptions = {}): Promise<string> {
   remaining(options.context);
   await assertReadableMedia(mediaPath);
   const provider = selectedProvider();
   if (provider === "stepfun") return analyzeMediaWithStepfun(mediaPath, prompt, mediaDetail, options);
+  if (provider === "custom") return analyzeMediaWithCustom(mediaPath, prompt, mediaDetail, options);
 
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = providerEnvironment().GEMINI_API_KEY;
   if (!apiKey) {
     throw new Error("GEMINI_API_KEY is not configured for bilibili-video-research-mcp.");
   }
@@ -290,7 +313,7 @@ export async function analyzeMediaWithProvider(mediaPath: string, prompt: string
   try {
     const file = await waitForFile(ai, uploaded.name, options.context);
     const response = await ai.models.generateContent({
-      model: process.env.GEMINI_VIDEO_MODEL ?? "gemini-2.5-flash",
+      model: providerEnvironment().GEMINI_VIDEO_MODEL ?? "gemini-2.5-flash",
       config: { abortSignal: options.context?.signal },
       contents: [{
         role: "user",
@@ -309,14 +332,16 @@ export async function analyzeMediaWithProvider(mediaPath: string, prompt: string
   }
 }
 
+export async function analyzeMediaWithProvider(mediaPath: string, prompt: string, mediaDetail: MediaDetail = "default", options: ProviderOptions = {}): Promise<string> {
+  return runWithProviderSnapshot(() => analyzeMediaWithProviderInner(mediaPath, prompt, mediaDetail, options));
+}
+
 function stepfunBaseUrl(): string {
-  const configured = process.env.STEPFUN_BASE_URL?.trim();
-  if (configured) return configured.replace(/\/+$/, "");
-  return "https://api.stepfun.com/v1";
+  return configuredStepfunBaseUrl();
 }
 
 async function stepfunRequest(pathname: string, init: RequestInit, context?: ExecutionContext): Promise<Response> {
-  const apiKey = process.env.STEPFUN_API_KEY;
+  const apiKey = providerEnvironment().STEPFUN_API_KEY;
   if (!apiKey) throw new Error("STEPFUN_API_KEY is not configured for bilibili-video-research-mcp.");
   remaining(context);
   const response = await fetch(`${stepfunBaseUrl()}${pathname}`, {
@@ -331,7 +356,7 @@ async function stepfunRequest(pathname: string, init: RequestInit, context?: Exe
   return response;
 }
 
-function stepfunDetailInstruction(mediaDetail: MediaDetail): string {
+function mediaDetailInstruction(mediaDetail: MediaDetail): string {
   return mediaDetail === "low"
     ? "Analysis detail: coarse pass. Scan the supplied video broadly, identify the most relevant moments, and avoid exhaustive frame-by-frame inspection or tiny-text transcription unless it is necessary to answer the question."
     : "Analysis detail: default pass. Inspect the supplied video with normal detail and use visible text, code, charts, labels, movement, and temporal order when they are relevant to the question.";
@@ -343,7 +368,7 @@ async function analyzeMediaWithStepfun(mediaPath: string, prompt: string, mediaD
     const transcript = await transcribeAudioWithStepfun(mediaPath, sourceMimeType, options);
     return analyzeTextWithStepfun(`${prompt}\n\nASR TRANSCRIPT (language evidence):\n${transcript}`, options);
   }
-  const detailedPrompt = `${stepfunDetailInstruction(mediaDetail)}\n\n${prompt}`;
+  const detailedPrompt = `${mediaDetailInstruction(mediaDetail)}\n\n${prompt}`;
   if (stepfunBaseUrl().toLowerCase().includes("step_plan")) {
     const bytes = await fs.readFile(mediaPath);
     const dataUrl = `data:${sourceMimeType};base64,${bytes.toString("base64")}`;
@@ -376,7 +401,7 @@ async function analyzeContentWithStepfun(content: unknown[], options: ProviderOp
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      model: process.env.STEPFUN_VIDEO_MODEL ?? "step-3.7-flash",
+      model: providerEnvironment().STEPFUN_VIDEO_MODEL ?? "step-3.7-flash",
       messages: [{ role: "user", content }],
       ...(responseJsonSchema === undefined ? {} : {
         response_format: { type: "json_schema", json_schema: { name: "image_response", strict: true, schema: responseJsonSchema } },
@@ -402,8 +427,8 @@ async function transcribeAudioWithStepfun(audioPath: string, mimeType: string, o
         data: bytes.toString("base64"),
         input: {
           transcription: {
-            model: process.env.STEPFUN_ASR_MODEL ?? "stepaudio-2.5-asr",
-            language: options.language ?? process.env.STEPFUN_ASR_LANGUAGE ?? "zh",
+            model: providerEnvironment().STEPFUN_ASR_MODEL ?? "stepaudio-2.5-asr",
+            language: options.language ?? providerEnvironment().STEPFUN_ASR_LANGUAGE ?? "zh",
             enable_itn: true,
           },
           format: { type: "wav" },
@@ -432,25 +457,108 @@ async function transcribeAudioWithStepfun(audioPath: string, mimeType: string, o
   return transcript;
 }
 
+async function customRequest(pathname: string, init: RequestInit, context?: ExecutionContext): Promise<Response> {
+  const baseUrl = configuredCustomBaseUrl();
+  const apiKey = providerEnvironment().CUSTOM_API_KEY?.trim();
+  remaining(context);
+  const headers = new Headers(init.headers);
+  if (apiKey) headers.set("Authorization", `Bearer ${apiKey}`);
+  const response = await fetch(`${baseUrl}${pathname}`, {
+    ...init,
+    signal: context?.signal ?? init.signal,
+    headers,
+  });
+  if (!response.ok) {
+    const body = await response.text();
+    throw new Error(`Custom provider API request failed (${response.status}): ${redactSensitiveText(body).slice(0, 500)}`);
+  }
+  return response;
+}
+
+async function analyzeContentWithCustom(content: unknown[], options: ProviderOptions = {}, responseJsonSchema?: Record<string, unknown>): Promise<string> {
+  const completion = await customRequest("/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: configuredVideoModel(),
+      messages: [{ role: "user", content }],
+      ...(responseJsonSchema === undefined ? {} : {
+        response_format: { type: "json_schema", json_schema: { name: "image_response", strict: true, schema: responseJsonSchema } },
+      }),
+    }),
+  }, options.context);
+  const result = await completion.json() as { choices?: Array<{ message?: { content?: string } }> };
+  const text = result.choices?.[0]?.message?.content;
+  if (!text) throw new Error("Custom provider returned no text response for this media.");
+  return text;
+}
+
+async function analyzeMediaWithCustom(mediaPath: string, prompt: string, mediaDetail: MediaDetail, options: ProviderOptions = {}): Promise<string> {
+  const sourceMimeType = mediaMimeType(mediaPath);
+  if (sourceMimeType.startsWith("audio/")) {
+    const transcript = await transcribeAudioWithCustom(mediaPath, sourceMimeType, options);
+    return analyzeTextWithCustom(`${prompt}\n\nASR TRANSCRIPT (language evidence):\n${transcript}`, options);
+  }
+  const bytes = await fs.readFile(mediaPath);
+  const dataUrl = `data:${sourceMimeType};base64,${bytes.toString("base64")}`;
+  return analyzeContentWithCustom([
+    { type: "video_url", video_url: { url: dataUrl } },
+    { type: "text", text: `${mediaDetailInstruction(mediaDetail)}\n\n${prompt}` },
+  ], options);
+}
+
+async function transcribeAudioWithCustom(audioPath: string, mimeType: string, options: ProviderOptions = {}): Promise<string> {
+  const bytes = await fs.readFile(audioPath);
+  const form = new FormData();
+  form.append("file", new Blob([bytes], { type: mimeType }), path.basename(audioPath));
+  form.append("model", configuredAsrModel());
+  form.append("response_format", "json");
+  const language = options.language?.trim();
+  if (language) form.append("language", language);
+  const response = await customRequest("/audio/transcriptions", { method: "POST", body: form }, options.context);
+  const result = await response.json() as { text?: string };
+  if (!result.text?.trim()) throw new Error("Custom provider ASR returned no transcript.");
+  return result.text;
+}
+
+async function analyzeTextWithCustom(prompt: string, options: ProviderOptions = {}): Promise<string> {
+  const completion = await customRequest("/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model: configuredVideoModel(), messages: [{ role: "user", content: prompt }] }),
+  }, options.context);
+  const result = await completion.json() as { choices?: Array<{ message?: { content?: string } }> };
+  const text = result.choices?.[0]?.message?.content;
+  if (!text) throw new Error("Custom provider returned no text response.");
+  return text;
+}
+
 export { transcribeAudioWithStepfun };
 
-export async function transcribeAudioWithProvider(audioPath: string, options: ProviderOptions = {}): Promise<string> {
-  if (selectedProvider() === "stepfun") return transcribeAudioWithStepfun(audioPath, mediaMimeType(audioPath), options);
+async function transcribeAudioWithProviderInner(audioPath: string, options: ProviderOptions = {}): Promise<string> {
+  const provider = selectedProvider();
+  if (provider === "stepfun") return transcribeAudioWithStepfun(audioPath, mediaMimeType(audioPath), options);
+  if (provider === "custom") return transcribeAudioWithCustom(audioPath, mediaMimeType(audioPath), options);
   return analyzeMediaWithProvider(audioPath, "Transcribe only the supplied audio verbatim. Do not summarize or invent timestamps. The source is audio-only." + (options.language ? ` Language: ${options.language}.` : ""), "default", options);
 }
 
-export async function analyzeTextWithProvider(prompt: string, options: ProviderOptions = {}): Promise<string> {
+export async function transcribeAudioWithProvider(audioPath: string, options: ProviderOptions = {}): Promise<string> {
+  return runWithProviderSnapshot(() => transcribeAudioWithProviderInner(audioPath, options));
+}
+
+async function analyzeTextWithProviderInner(prompt: string, options: ProviderOptions = {}): Promise<string> {
   const provider = selectedProvider();
   remaining(options.context);
   if (provider === "stepfun") return analyzeTextWithStepfun(prompt, options);
+  if (provider === "custom") return analyzeTextWithCustom(prompt, options);
 
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = providerEnvironment().GEMINI_API_KEY;
   if (!apiKey) {
     throw new Error("GEMINI_API_KEY is not configured for bilibili-video-research-mcp.");
   }
   const ai = new GoogleGenAI({ apiKey });
   const response = await ai.models.generateContent({
-    model: process.env.GEMINI_VIDEO_MODEL ?? "gemini-2.5-flash",
+    model: providerEnvironment().GEMINI_VIDEO_MODEL ?? "gemini-2.5-flash",
     contents: prompt,
     config: { abortSignal: options.context?.signal },
   });
@@ -465,7 +573,7 @@ async function analyzeTextWithStepfun(prompt: string, options: ProviderOptions =
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      model: process.env.STEPFUN_VIDEO_MODEL ?? "step-3.7-flash",
+      model: providerEnvironment().STEPFUN_VIDEO_MODEL ?? "step-3.7-flash",
       messages: [{ role: "user", content: prompt }],
     }),
   }, options.context);
@@ -473,6 +581,10 @@ async function analyzeTextWithStepfun(prompt: string, options: ProviderOptions =
   const text = result.choices?.[0]?.message?.content;
   if (!text) throw new Error("StepFun returned no text response.");
   return text;
+}
+
+export async function analyzeTextWithProvider(prompt: string, options: ProviderOptions = {}): Promise<string> {
+  return runWithProviderSnapshot(() => analyzeTextWithProviderInner(prompt, options));
 }
 
 export async function analyzeWithProvider(request: AnalysisRequest, options: ProviderOptions = {}): Promise<string> {

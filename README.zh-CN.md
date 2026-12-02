@@ -73,13 +73,16 @@ FFMPEG_PATH=/absolute/path/to/ffmpeg
 | 配置示例 | 模型如何分工 | Catalyst 验证范围 |
 | --- | --- | --- |
 | Gemini | 一个支持文字、图片、视频和音频输入的多模态模型；Catalyst 把提取出的音频交给同一个模型转写。 | 已接入 Gemini，图文原生 Schema 有 SDK 和模拟测试；具体模型与账号仍需实测。 |
-| 阶跃星辰（StepFun） | `step-3.7-flash` 负责文字、图片和视频理解，`stepaudio-2.5-asr` 负责音频转写。 | 已有真实视频及转写记录；图文原生 Schema 在 Step Plan 的这套配置上实测过。 |
+| 阶跃星辰（StepFun） | 预设包含 API 与 Step Plan 均可用的 `step-5`、`step-5-preview`、`step-3.7-flash`；转写默认 `stepaudio-2.5-asr`，API 直调另含 `stepaudio-3-asr-max`。 | `step-3.7-flash` / `stepaudio-2.5-asr` 有真实 Catalyst 记录；`step-5-preview` 有 Step Plan 视频兼容记录。`step-5` 请先在当前账号实测。 |
+| 自定义（Custom） | 任意 OpenAI 兼容 Base URL，读取模型与转写模型分别通过 `CUSTOM_VIDEO_MODEL`、`CUSTOM_ASR_MODEL` 配置；`CUSTOM_API_KEY` 可选。 | 模拟测试覆盖 Chat Completions、内联图片/视频、原生 JSON Schema 和多分区转写请求；具体端点与模型仍需实测。 |
 
 参照 [`.env.example`](./.env.example)，在本地 `.env` 中启用一组配置。每个服务进程使用同一个 Provider 处理文字、视觉和转写。具体配置及验证范围见[模型配置与兼容记录](./docs/model-compatibility.md)。
 
 ## 接入 MCP
 
-构建后运行 `npm run setup`，打开终端打印的本地地址。页面可保存模型、API Key 和外部工具路径，再检查本机依赖。配置写入安装目录的 `.env`，也可通过 `DOTENV_CONFIG_PATH` 指定文件。Codex 或 Claude Code 的 CLI 在 `PATH` 中时，可用页面按钮直接注册到相应宿主的用户配置；已有不同的 `catalyst` 条目会保留。其他宿主可复制 JSON，按宿主要求填写。接入条目只包含启动和配置文件路径，API Key 留在本地文件；保存后重新启动各宿主里的 Catalyst 连接即可生效。
+构建后运行 `npm run setup`，打开终端打印的本地地址。页面可保存模型、API Key 和外部工具路径，再检查本机依赖。配置写入安装目录的 `.env`，也可通过 `DOTENV_CONFIG_PATH` 指定文件。Codex 或 Claude Code 的 CLI 在 `PATH` 中时，可用页面按钮直接注册到相应宿主的用户配置；已有不同的 `catalyst` 条目会保留。其他宿主可复制 JSON，按宿主要求填写。接入条目只包含启动和配置文件路径，API Key 留在本地文件；保存后点击「重载 Catalyst」，运行中的 MCP 进程会自动应用配置，无需重启宿主连接。
+
+Catalyst 为 Codex 写入 `startup_timeout_sec = 120`、`tool_timeout_sec = 1900`，为 Claude Code 写入 `timeout = 1900000` 毫秒。设置页会显示检测到的宿主超时，并在低于推荐值时提供修复入口。宿主超时变更需要重新连接宿主；普通 `.env` 变更使用「重载 Catalyst」。
 
 也可以直接启动 stdio 服务：
 

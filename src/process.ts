@@ -8,6 +8,7 @@ export interface ProcessOptions {
   windowsHide?: boolean;
   cwd?: string;
   env?: NodeJS.ProcessEnv;
+  input?: string;
 }
 
 export class ProcessExecutionError extends Error {
@@ -137,7 +138,7 @@ export function runProcess(command: string, args: string[], options: ProcessOpti
       if (outputBytes > maxBuffer) stop(new ProcessExecutionError("MAX_BUFFER", "Process output exceeded maxBuffer; its subprocess tree was terminated."));
     };
     try {
-      child = spawn(command, args, { detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"], windowsHide: options.windowsHide ?? true, cwd: options.cwd, env: options.env });
+      child = spawn(command, args, { detached: process.platform !== "win32", stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"], windowsHide: options.windowsHide ?? true, cwd: options.cwd, env: options.env });
     } catch (error) {
       reject(new ProcessExecutionError((error as NodeJS.ErrnoException).code ?? "SPAWN_FAILED", "The configured executable could not be launched."));
       return;
@@ -150,6 +151,10 @@ export function runProcess(command: string, args: string[], options: ProcessOpti
       terminationDone = true; closed = true; finish();
     });
     child.once("close", (code, signal) => { closed = true; exitCode = code; exitSignal = signal; finish(); });
+    if (options.input !== undefined) {
+      child.stdin?.on("error", () => undefined);
+      child.stdin?.end(options.input);
+    }
     options.signal?.addEventListener("abort", abort, { once: true });
     if (options.signal?.aborted) abort();
     if (options.timeout !== undefined && !stopReason) deadlineTimer = setTimeout(() => stop(new ProcessExecutionError("ETIMEDOUT", "Process timed out; its subprocess tree was terminated.")), Math.min(options.timeout, 2_147_483_647));
