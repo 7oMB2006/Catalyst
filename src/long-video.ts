@@ -152,7 +152,7 @@ export async function researchLongVideo(request: LongVideoRequest, overrides: Pa
     try {
       const saving = continuation.onCheckpoint?.(result);
       if (saving && !await attemptCleanup(saving)) throw new Error("Research checkpoint exceeded its cleanup grace period.");
-    } catch (error) { throw Object.assign(new Error(`Research checkpoint could not be saved: ${redactSensitiveText((error as Error).message)}`), { code: "SESSION_SAVE_FAILED" }); }
+    } catch (error) { throw Object.assign(new Error(`Research checkpoint could not be saved: ${redactSensitiveText((error as Error).message)}`), { code: "SESSION_SAVE_FAILED", retryable: true }); }
   };
   try {
     validate(request);
@@ -341,9 +341,14 @@ export async function researchLongVideo(request: LongVideoRequest, overrides: Pa
     result.warnings = [...new Set(result.warnings)]; result.processing.duration_ms = Math.round(performance.now() - started);
     // Even a cancelled invocation persists its last coherent result. Invalid seeds never replace saved work.
     if (!result.errors.some((e) => ["SESSION_INCOMPATIBLE", "SESSION_SAVE_FAILED"].includes(e.code))) {
-      const saved = await attemptCleanup(checkpoint());
-      if (!saved) {
-        result.errors.push({ code: "SESSION_SAVE_FAILED", stage: "checkpoint", message: "The final checkpoint did not finish within the cleanup grace period.", retryable: true });
+      try {
+        const saved = await attemptCleanup(checkpoint());
+        if (!saved) {
+          result.errors.push({ code: "SESSION_SAVE_FAILED", stage: "checkpoint", message: "The final checkpoint did not finish within the cleanup grace period.", retryable: true });
+          result.status = result.evidence.some((e) => e.kind !== "metadata") ? "partial" : "unavailable";
+        }
+      } catch (error) {
+        result.errors.push(failure(error, "checkpoint", context));
         result.status = result.evidence.some((e) => e.kind !== "metadata") ? "partial" : "unavailable";
       }
     }

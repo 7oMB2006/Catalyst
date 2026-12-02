@@ -338,6 +338,30 @@ test("a checkpoint write failure stops later costly windows and advertises only 
   assert.deepEqual([...first.calls.created].sort(), [...first.calls.disposed].sort());
 }));
 
+test("a final checkpoint rejection returns a structured partial result with completed evidence", async () => temporary(async (_directory, store) => {
+  const save = store.save.bind(store);
+  let finalAttempts = 0;
+  store.save = async (record, revision) => {
+    if (record.result.status === "complete") {
+      finalAttempts++;
+      throw new ResearchSessionError("SESSION_IO_ERROR", "Fixture final checkpoint failure");
+    }
+    return save(record, revision);
+  };
+  const first = fixture();
+  const result = await startLongVideoResearch(REQUEST, { store, dependencies: first.deps });
+  assert.equal(result.status, "partial");
+  assert.equal(result.errors.filter((error) => error.code === "SESSION_SAVE_FAILED").length, 1);
+  assert.ok(result.analysis?.includes("A source observation"));
+  assert.ok(result.evidence.some((evidence) => evidence.kind !== "metadata"));
+  assert.equal(finalAttempts, 1);
+  assert.ok(result.session && result.session.revision > 0);
+  const durable = await store.load(idOf(result));
+  assert.equal(durable.revision, result.session.revision);
+  assert.notEqual(durable.result.status, "complete");
+  assert.deepEqual([...first.calls.created].sort(), [...first.calls.disposed].sort());
+}));
+
 test("an active continuation excludes another continuation or deletion until the operation releases its lock", async () => temporary(async (_directory, store) => {
   const previous = await failedMiddle(store), id = idOf(previous), next = fixture();
   let enter!: () => void, release!: () => void;

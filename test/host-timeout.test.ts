@@ -36,27 +36,38 @@ test("Codex registration repairs startup and tool timeouts in config.toml", asyn
   }
 });
 
-test("Claude Code registration writes a millisecond timeout and supports explicit repair", async () => {
+test("Claude Code registration reads user config, writes a millisecond timeout and supports explicit repair", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "catalyst-claude-timeout-"));
+  const claudeConfigDir = path.join(directory, "claude");
+  await mkdir(claudeConfigDir);
+  const configFile = path.join(claudeConfigDir, ".claude.json");
   const launch = launchConfig(process.execPath, "/test/index.js", "/test/.env");
-  let configured: Record<string, unknown> | undefined;
   const commands: string[][] = [];
   const run: RunHost = async (_host, args) => {
     commands.push(args);
     if (args[1] === "add-json") {
       const value = JSON.parse(args[args.length - 1]);
       assert.equal(value.timeout, CLAUDE_TOOL_TIMEOUT_MS);
-      configured = { name: "catalyst", ...value };
+      await writeFile(configFile, JSON.stringify({ mcpServers: { catalyst: value } }));
       return { code: 0, stdout: "" };
     }
-    if (args[1] === "remove") { configured = undefined; return { code: 0, stdout: "" }; }
-    return { code: 0, stdout: JSON.stringify(configured ? [configured] : []) };
+    if (args[1] === "remove") {
+      await writeFile(configFile, JSON.stringify({ mcpServers: {} }));
+      return { code: 0, stdout: "" };
+    }
+    throw new Error("Claude status must be read from .claude.json, not CLI JSON probes");
   };
-  const first = await registerHost("claude", launch, run);
-  assert.equal(first.status, "registered");
-  assert.equal(first.toolTimeoutSec, HOST_TOOL_TIMEOUT_SEC);
-  configured = { name: "catalyst", ...launch, timeout: 1000 };
-  const repair = await registerHost("claude", launch, run, { repair: true });
-  assert.equal(repair.status, "timeout-updated");
-  assert.equal(repair.toolTimeoutSec, HOST_TOOL_TIMEOUT_SEC);
-  assert.ok(commands.some((args) => args[1] === "remove"));
+  try {
+    const first = await registerHost("claude", launch, run, { env: { CLAUDE_CONFIG_DIR: claudeConfigDir } });
+    assert.equal(first.status, "registered");
+    assert.equal(first.toolTimeoutSec, HOST_TOOL_TIMEOUT_SEC);
+    await writeFile(configFile, JSON.stringify({ mcpServers: { catalyst: { ...launch, timeout: 1000 } } }));
+    const repair = await registerHost("claude", launch, run, { repair: true, env: { CLAUDE_CONFIG_DIR: claudeConfigDir } });
+    assert.equal(repair.status, "timeout-updated");
+    assert.equal(repair.toolTimeoutSec, HOST_TOOL_TIMEOUT_SEC);
+    assert.ok(commands.some((args) => args[1] === "remove"));
+    assert.ok(commands.every((args) => !args.includes("--json")));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });

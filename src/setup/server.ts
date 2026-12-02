@@ -70,7 +70,7 @@ export async function startSetup(options: SetupOptions) {
   let registering = false;
   let diagnosing = false;
   const hostStatus = async (host: "codex" | "claude") => {
-    try { return await readHostStatus(host, launch, runHost); }
+    try { return await readHostStatus(host, launch, runHost, env); }
     catch (error) {
       return { configured: false, entryMatches: false, startupTimeoutSec: null, toolTimeoutSec: null, needsRepair: false, message: error instanceof Error ? error.message : "Host status is unavailable." };
     }

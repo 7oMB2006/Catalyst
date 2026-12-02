@@ -64,15 +64,26 @@ function parseHostJson(host: "codex" | "claude", result: Awaited<ReturnType<RunH
   } catch { return undefined; }
 }
 
-async function readHostEntry(host: "codex" | "claude", run: RunHost): Promise<Record<string, unknown> | undefined> {
+async function readHostEntry(host: "codex" | "claude", run: RunHost, env: NodeJS.ProcessEnv = process.env): Promise<Record<string, unknown> | undefined> {
+  if (host === "claude") {
+    const file = path.join(env.CLAUDE_CONFIG_DIR?.trim() || homedir(), ".claude.json");
+    try {
+      const value = JSON.parse(await readFile(file, "utf8")) as { mcpServers?: Record<string, unknown> };
+      const entry = value?.mcpServers?.catalyst;
+      return entry && typeof entry === "object" && !Array.isArray(entry) ? entry as Record<string, unknown> : undefined;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw new SetupError(409, "Claude Code configuration could not be read. Check ~/.claude.json or CLAUDE_CONFIG_DIR.");
+    }
+  }
   const direct = parseHostJson(host, await run(host, ["mcp", "get", "catalyst", "--json"]));
   if (direct) return direct;
   return parseHostJson(host, await run(host, ["mcp", "list", "--json"]));
 }
 
-export async function readHostStatus(host: unknown, launch: Launch, run: RunHost): Promise<HostStatus> {
+export async function readHostStatus(host: unknown, launch: Launch, run: RunHost, env: NodeJS.ProcessEnv = process.env): Promise<HostStatus> {
   if (host !== "codex" && host !== "claude") throw new SetupError(400, "Choose a supported host.");
-  const entry = await readHostEntry(host, run);
+  const entry = await readHostEntry(host, run, env);
   if (!entry) return { configured: false, entryMatches: false, startupTimeoutSec: null, toolTimeoutSec: null, needsRepair: false, message: host === "codex" ? "Codex 尚未接入 Catalyst。" : "Claude Code 尚未接入 Catalyst。" };
   const transport = (entry.transport ?? entry) as Record<string, unknown>;
   const rawTimeout = host === "codex" ? entry.tool_timeout_sec : transport.timeout ?? entry.timeout;
@@ -117,7 +128,8 @@ async function patchCodexTimeouts(env: NodeJS.ProcessEnv): Promise<void> {
 
 export async function registerHost(host: unknown, launch: Launch, run: RunHost, options: { repair?: boolean; env?: NodeJS.ProcessEnv } = {}): Promise<HostRegistrationResult> {
   if (host !== "codex" && host !== "claude") throw new SetupError(400, "Choose a supported host.");
-  const before = await readHostStatus(host, launch, run);
+  const env = options.env ?? process.env;
+  const before = await readHostStatus(host, launch, run, env);
   if (host === "codex") {
     if (before.configured && !before.entryMatches) throw new SetupError(409, "Codex already has a different entry named catalyst. Review that entry in Codex first.");
     if (before.configured && !before.needsRepair) return { ...before, status: "already-registered" };
@@ -127,7 +139,7 @@ export async function registerHost(host: unknown, launch: Launch, run: RunHost, 
       ]), "Codex");
     }
     await patchCodexTimeouts(options.env ?? process.env);
-    return { ...await readHostStatus(host, launch, run), status: before.configured ? "timeout-updated" : "registered" };
+    return { ...await readHostStatus(host, launch, run, env), status: before.configured ? "timeout-updated" : "registered" };
   }
 
   const claudeLaunch = { ...launch, timeout: CLAUDE_TOOL_TIMEOUT_MS };
@@ -138,7 +150,7 @@ export async function registerHost(host: unknown, launch: Launch, run: RunHost, 
     ensureHost(await run(host, ["mcp", "remove", "--scope", "user", "catalyst"]), "Claude Code");
   }
   ensureHost(await run(host, ["mcp", "add-json", "--scope", "user", "catalyst", JSON.stringify(claudeLaunch)]), "Claude Code");
-  return { ...await readHostStatus(host, launch, run), status: before.configured ? "timeout-updated" : "registered" };
+  return { ...await readHostStatus(host, launch, run, env), status: before.configured ? "timeout-updated" : "registered" };
 }
 
 export async function requireEntry(entry: string) {

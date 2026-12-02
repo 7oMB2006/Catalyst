@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -17,8 +17,11 @@ test("local setup saves shared settings without revealing keys or overwriting ne
   await writeFile(entry, "");
   const commands: Parameters<RunHost>[] = [];
   const launch = { type: "stdio", command: process.execPath, args: [entry], env: { DOTENV_CONFIG_PATH: envFile } };
+  const claudeConfigDir = join(dir, "claude");
+  await mkdir(claudeConfigDir);
+  await writeFile(join(claudeConfigDir, ".claude.json"), JSON.stringify({ mcpServers: { catalyst: { ...launch, timeout: 1900000 } } }));
   const { url, server } = await startSetup({
-    envFile, entry, node: process.execPath, env: {}, assets: new URL("../web/setup/", import.meta.url), reloadFile,
+    envFile, entry, node: process.execPath, env: { CLAUDE_CONFIG_DIR: claudeConfigDir }, assets: new URL("../web/setup/", import.meta.url), reloadFile,
     runHost: async (...args) => {
       commands.push(args);
       const host = args[0];
@@ -133,7 +136,7 @@ test("local setup saves shared settings without revealing keys or overwriting ne
     for (const host of ["codex", "claude"]) {
       assert.equal((await (await api("hosts", { host })).json()).status, "already-registered");
     }
-    assert.ok(commands.every(([host, args]) => ["codex", "claude"].includes(host) && args[0] === "mcp" && args[1] === "get"));
+    assert.ok(commands.every(([host, args]) => host === "codex" && args[0] === "mcp" && args[1] === "get"));
     assert.doesNotMatch(JSON.stringify(commands), /old-private-key/);
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
