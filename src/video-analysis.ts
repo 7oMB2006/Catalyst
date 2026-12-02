@@ -13,9 +13,11 @@ import {
   normalizeVideoProvider,
   providerEnvironment,
   runWithProviderSnapshot,
+  sensitiveSecrets,
   type VideoProvider,
 } from "./provider-config.js";
 import { runProcess } from "./process.js";
+import { redactCredentialPatterns } from "./redaction.js";
 
 export type { VideoProvider } from "./provider-config.js";
 
@@ -31,12 +33,19 @@ export interface ProviderOptions { context?: ExecutionContext; language?: string
 export interface ImageProviderOptions extends ProviderOptions { responseJsonSchema?: Record<string, unknown> }
 
 export function redactSensitiveText(value: string): string {
-  let safe = value;
-  for (const [key, secret] of Object.entries(process.env)) {
-    if (/(?:KEY|TOKEN|SECRET|PASSWORD|COOKIE)/i.test(key) && secret && secret.length > 5) safe = safe.split(secret).join("[redacted]");
-  }
-  return safe.replace(/https?:\/\/[^\s<>"']+/g, (text) => {
-    try { const url = new URL(text); url.username = ""; url.password = ""; if (url.search) url.search = "?[query-redacted]"; url.hash = ""; return url.toString(); } catch { return "[url-redacted]"; }
+  const redact = (text: string) => {
+    let safe = text;
+    for (const secret of sensitiveSecrets()) safe = safe.replaceAll(secret, "[redacted]");
+    return redactCredentialPatterns(safe, "[redacted]");
+  };
+  return redact(value).replace(/https?:\/\/[^\s<>"']+/g, (text) => {
+    try {
+      const url = new URL(text);
+      url.username = ""; url.password = ""; url.pathname = redact(url.pathname);
+      if (url.search) url.search = "?[query-redacted]";
+      url.hash = "";
+      return url.toString();
+    } catch { return "[url-redacted]"; }
   });
 }
 
@@ -118,7 +127,7 @@ async function waitForFile(ai: GoogleGenAI, name: string, context?: ExecutionCon
       return { uri: current.uri, mimeType: current.mimeType };
     }
     if (current.state === FileState.FAILED) {
-      throw new Error(`Gemini could not process the video: ${current.error?.message ?? "unknown processing error"}`);
+      throw new Error(`Gemini could not process the video: ${redactSensitiveText(current.error?.message ?? "unknown processing error")}`);
     }
     await delay(Math.min(2_000, Math.max(1, deadline - Date.now())), undefined, { signal: context?.signal });
   }

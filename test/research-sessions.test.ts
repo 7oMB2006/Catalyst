@@ -362,6 +362,38 @@ test("a final checkpoint rejection returns a structured partial result with comp
   assert.deepEqual([...first.calls.created].sort(), [...first.calls.disposed].sort());
 }));
 
+test("checkpoint cancellation settles and releases the session lock", { timeout: 10_000 }, async (t) => temporary(async (directory, store) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const save = store.save.bind(store);
+  let entered!: () => void;
+  const saving = new Promise<void>((resolve) => { entered = resolve; });
+  store.save = async (record, revision, options) => {
+    if (record.revision === 2) {
+      entered();
+      await new Promise<void>((resolve) => {
+        const signal = options?.signal;
+        if (signal?.aborted) resolve();
+        else signal?.addEventListener("abort", () => resolve(), { once: true });
+      });
+      throw new ResearchSessionError("SESSION_SAVE_ABORTED", "Fixture checkpoint cancellation");
+    }
+    return save(record, revision, options);
+  };
+  const first = fixture();
+  const running = startLongVideoResearch(REQUEST, { store, dependencies: first.deps });
+  const tracked = running.then((value) => ({ value }), (error) => ({ error }));
+  await saving;
+  t.mock.timers.tick(31_000);
+  const outcome = await tracked;
+  assert.ok("error" in outcome || "value" in outcome);
+  assert.ok(!(await fs.readdir(directory)).some((name) => name.endsWith(".lock")));
+  const sessions = await store.list();
+  assert.equal(sessions.length, 1);
+  assert.equal(sessions[0].revision, 1);
+  assert.deepEqual([...first.calls.created].sort(), [...first.calls.disposed].sort());
+  t.mock.timers.reset();
+}));
+
 test("an active continuation excludes another continuation or deletion until the operation releases its lock", async () => temporary(async (_directory, store) => {
   const previous = await failedMiddle(store), id = idOf(previous), next = fixture();
   let enter!: () => void, release!: () => void;

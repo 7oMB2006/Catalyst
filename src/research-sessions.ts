@@ -4,7 +4,8 @@ import type { LongVideoContinuation, LongVideoDependencies, LongVideoRequest, Lo
 import { researchLongVideo } from "./long-video.js";
 import { ResearchSessionError, ResearchSessionStore, type ResearchSessionRecord } from "./research-session-store.js";
 import { getConfiguredVideoProvider, redactSensitiveText } from "./video-analysis.js";
-import { configuredAsrModel, configuredProviderEndpoint, configuredVideoModel, providerEnvironment, runWithProviderSnapshot } from "./provider-config.js";
+import { configuredAsrModel, configuredProviderEndpoint, configuredVideoModel, providerEnvironment, runWithProviderSnapshot, sensitiveSecrets } from "./provider-config.js";
+import { redactCredentialPatterns } from "./redaction.js";
 
 export interface SessionExecutionOptions {
   store?: ResearchSessionStore;
@@ -51,7 +52,9 @@ export function sessionCompatibility(request?: Pick<LongVideoRequest, "language"
 function safeUrl(value: string): string {
   try {
     const url = new URL(value); url.username = ""; url.password = ""; url.hash = "";
-    for (const key of [...url.searchParams.keys()]) if (!["p", "v"].includes(key)) url.searchParams.delete(key);
+    const sourceIdHost = /(^|\.)bilibili\.com$/i.test(url.hostname)
+      || /(^|\.)youtube\.com$/i.test(url.hostname) || url.hostname.toLowerCase() === "youtu.be";
+    for (const key of [...url.searchParams.keys()]) if (!(sourceIdHost && ["p", "v"].includes(key))) url.searchParams.delete(key);
     return url.toString();
   } catch { return redactSensitiveText(value); }
 }
@@ -59,7 +62,16 @@ function safeUrl(value: string): string {
 /** A persisted snapshot contains research text and public identities, never acquisition inputs. */
 export function sanitizeResearchSnapshot<T>(result: T): T {
   const visit = (value: unknown, key = ""): unknown => {
-    if (/(?:api.?key|authorization|cookie|secret|password|token|signature|headers|media.?url|download.?url|path$|directory)/i.test(key)) return "[redacted]";
+    const normalizedKey = key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2").replace(/-/g, "_").toLowerCase();
+    const segments = normalizedKey.split("_").filter(Boolean);
+    const sensitiveSegment = segments.some((segment, index) =>
+      ["authorization", "cookie", "cookies", "secret", "secrets", "password", "passwords", "token", "tokens", "signature", "signatures", "header", "headers", "directory", "directories", "credential", "credentials"].includes(segment)
+      || (["api", "access", "secret", "session", "client"].includes(segments[index - 1]) && ["key", "keys"].includes(segment))
+      || (["media", "download"].includes(segments[index - 1]) && ["url", "urls"].includes(segment)));
+    const metadataSuffix = /(?:count|counts|usage|limit|budget|length|size|name|id)$/;
+    const mediaPathKey = /(?:^|_)(?:file|audio|video|media|download|local)_?paths?$/i.test(normalizedKey);
+    const sensitiveKey = (sensitiveSegment && !metadataSuffix.test(normalizedKey)) || mediaPathKey;
+    if (sensitiveKey || mediaPathKey) return "[redacted]";
     if (typeof value === "string") return ["url", "urls", "sourceUrl", "canonicalUrl"].includes(key) ? safeUrl(redactSecrets(value)) : redactSensitiveText(value);
     if (Array.isArray(value)) return value.map((item) => visit(item, key));
     if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, visit(v, k)]));
@@ -69,18 +81,26 @@ export function sanitizeResearchSnapshot<T>(result: T): T {
 }
 export function sanitizeSessionResult(result: LongVideoResult): LongVideoResult { return sanitizeResearchSnapshot(result); }
 function redactSecrets(value: string): string {
-  for (const [key, secret] of Object.entries(process.env)) if (/(?:KEY|TOKEN|SECRET|PASSWORD|COOKIE)/i.test(key) && secret && secret.length > 5) value = value.split(secret).join("[redacted]");
-  return value;
+  for (const secret of sensitiveSecrets()) value = value.replaceAll(secret, "[redacted]");
+  return redactCredentialPatterns(value, "[redacted]");
 }
 
-async function execute(request: LongVideoRequest, options: SessionExecutionOptions, saved?: ResearchSessionRecord, materialReuse?: LongVideoContinuation["materialReuse"]): Promise<LongVideoResult> {
+async function execute(request: LongVideoRequest, options: SessionExecutionOptions, saved?: ResearchSessionRecord, materialReuse?: LongVideoContinuation["materialReuse"], runtime?: ResumeResearchOptions): Promise<LongVideoResult> {
   if (options.saveSession === false && !saved) return researchLongVideo(request, options.dependencies, options.signal, { materialReuse });
   const store = options.store ?? new ResearchSessionStore(), id = saved?.id ?? store.newId();
-  return store.withLock(id, async () => {
+  let finished: LongVideoResult | undefined;
+  try {
+    return await store.withLock(id, async () => {
     // Load under the operation lock so concurrent resumes cannot use a stale revision.
     const current = saved ? await store.load(id) : undefined;
     if (current && current.compatibility !== sessionCompatibility(current.request)) throw new ResearchSessionError("SESSION_INCOMPATIBLE", "The configured provider, model, ASR settings or engine changed. Start a new research session.");
-    if (current) request = { ...current.request, ...request, url: request.url || current.request.url };
+    if (current) request = {
+      ...current.request,
+      ...(runtime?.url !== undefined ? { url: runtime.url } : {}),
+      ...(runtime?.timeoutSeconds !== undefined ? { timeoutSeconds: runtime.timeoutSeconds } : {}),
+      ...(runtime?.windowTimeoutSeconds !== undefined ? { windowTimeoutSeconds: runtime.windowTimeoutSeconds } : {}),
+      ...(runtime?.maxDownloadMB !== undefined ? { maxDownloadMB: runtime.maxDownloadMB } : {}),
+    };
     let revision = current?.revision ?? 0;
     const created = current?.created_at ?? new Date().toISOString();
     const completed = new Set(current?.result.segments.filter((s) => s.status === "complete").map((s) => s.id) ?? []);
@@ -88,7 +108,7 @@ async function execute(request: LongVideoRequest, options: SessionExecutionOptio
     const research = await researchLongVideo(request, options.dependencies, options.signal, {
       previous: current?.result,
       materialReuse,
-      onCheckpoint: async (result) => {
+      onCheckpoint: async (result, signal) => {
         if (!result.video || !result.plan) return;
         const updated = new Date().toISOString();
         const info = { id, revision: revision + 1, created_at: created, updated_at: updated,
@@ -96,14 +116,22 @@ async function execute(request: LongVideoRequest, options: SessionExecutionOptio
           processed_segments: result.segments.filter((s) => !completed.has(s.id) && s.status !== "pending").length };
         const snapshot = sanitizeSessionResult({ ...result, session: info });
         const record: ResearchSessionRecord = { schema_version: "1", id, revision: revision + 1, created_at: created, updated_at: updated, compatibility: sessionCompatibility(request), request: snapshot.request as LongVideoRequest, result: snapshot };
-        await store.save(record, revision || null);
+        await store.save(record, revision || null, { signal });
         revision++; result.session = info; lastSaved = info;
       },
     });
     // If saving failed, advertise only the last durable revision, never a non-existent checkpoint.
     research.session = lastSaved;
-    return sanitizeSessionResult(research);
+    finished = sanitizeSessionResult(research);
+    return finished;
   });
+  } catch (error) {
+    if (finished && error instanceof ResearchSessionError && error.code === "SESSION_LOCK_RELEASE_FAILED" && error.committed) {
+      finished.warnings.push("Research completed, but the session lock could not be released or marked for recovery.");
+      return finished;
+    }
+    throw error;
+  }
 }
 
 export async function startLongVideoResearch(request: LongVideoRequest, options: SessionExecutionOptions = {}): Promise<LongVideoResult> {
@@ -117,13 +145,7 @@ export async function resumeLongVideoResearch(id: string, runtime: ResumeResearc
 async function resumeLongVideoResearchInner(id: string, runtime: ResumeResearchOptions, options: SessionExecutionOptions): Promise<LongVideoResult> {
   const store = options.store ?? new ResearchSessionStore();
   const saved = await store.load(id);
-  const request = { ...saved.request };
-  // Only runtime budgets and a fresh access URL can be supplied. Question and research semantics stay fixed.
-  if (runtime.url !== undefined) request.url = runtime.url;
-  if (runtime.timeoutSeconds !== undefined) request.timeoutSeconds = runtime.timeoutSeconds;
-  if (runtime.windowTimeoutSeconds !== undefined) request.windowTimeoutSeconds = runtime.windowTimeoutSeconds;
-  if (runtime.maxDownloadMB !== undefined) request.maxDownloadMB = runtime.maxDownloadMB;
-  return execute(request, { ...options, store }, saved);
+  return execute(saved.request, { ...options, store }, saved, undefined, runtime);
 }
 
 /** A follow-up snapshots one compatible parent and saves an independent, resumable question. */

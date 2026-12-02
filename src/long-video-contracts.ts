@@ -64,7 +64,7 @@ export interface LongVideoContinuation {
     parentRevision: number;
   };
   /** Called after planning, each window, the detail plan, and finalization, including cancellation. */
-  onCheckpoint?: (result: LongVideoResult) => Promise<void>;
+  onCheckpoint?: (result: LongVideoResult, signal?: AbortSignal) => Promise<void>;
 }
 export interface PreparedWindow { path: string; dispose(): Promise<void> }
 export interface LongVideoDependencies {

@@ -9,6 +9,18 @@ export function providerEnvironment(): NodeJS.ProcessEnv {
   return providerSnapshots.getStore() ?? process.env;
 }
 
+/** Include both the frozen invocation environment and the live environment after hot reload. */
+export function sensitiveSecrets(): string[] {
+  const secrets = new Set<string>();
+  const snapshot = providerEnvironment();
+  for (const env of snapshot === process.env ? [process.env] : [snapshot, process.env]) {
+    for (const [key, value] of Object.entries(env)) {
+      if (/(?:^|[_-])(?:key|token|secret|password|cookie)(?:$|[_-])/i.test(key) && !/COOKIES?(?:_FILE|_FROM_BROWSER)$/i.test(key) && value && value.length > 5) secrets.add(value);
+    }
+  }
+  return [...secrets];
+}
+
 /** Freeze provider settings for one MCP invocation so hot reload cannot mix models. */
 export function runWithProviderSnapshot<T>(operation: () => T): T {
   if (providerSnapshots.getStore()) return operation();

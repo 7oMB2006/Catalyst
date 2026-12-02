@@ -66,6 +66,31 @@ test("save compares revisions, advances once and leaves the previous atomic snap
   assert.deepEqual(await fs.readdir(directory), [`${first.id}.json`]);
 }));
 
+test("an aborted save cannot commit and releases the session lock", async () => temporary(async (directory, store) => {
+  const saved = record(store);
+  const controller = new AbortController();
+  controller.abort(new DOMException("Fixture cancellation", "AbortError"));
+  await assert.rejects(store.withLock(saved.id, () => store.save(saved, null, { signal: controller.signal })), hasCode("SESSION_SAVE_ABORTED"));
+  assert.deepEqual(await fs.readdir(directory), []);
+  await store.withLock(saved.id, () => store.save(saved, null));
+  assert.deepEqual(await store.load(saved.id), saved);
+}));
+
+test("a committed new session is reported saved when catalog lock cleanup fails", async (t) => temporary(async (directory, store) => {
+  const saved = record(store), catalogLock = join(directory, "catalog.lock");
+  const unlink = fs.unlink, writeFile = fs.writeFile;
+  t.mock.method(fs, "unlink", async (path: unknown, ...args: unknown[]) => {
+    if (String(path) === catalogLock) throw Object.assign(new Error("Fixture unlink failure"), { code: "EACCES" });
+    return (unlink as (...values: unknown[]) => Promise<void>)(path, ...args);
+  });
+  t.mock.method(fs, "writeFile", async (path: unknown, ...args: unknown[]) => {
+    if (String(path) === catalogLock) throw Object.assign(new Error("Fixture marker failure"), { code: "EACCES" });
+    return (writeFile as (...values: unknown[]) => Promise<void>)(path, ...args);
+  });
+  await store.withLock(saved.id, () => store.save(saved, null));
+  assert.deepEqual(await store.load(saved.id), saved);
+}));
+
 test("missing, traversal and non-UUID identifiers cannot address arbitrary files", async () => temporary(async (directory, store) => {
   const outside = join(directory, "outside.json"); await fs.writeFile(outside, "protected");
   for (const id of ["../outside", "outside", "../../secret", "", "/tmp/file", `${store.newId()}/../outside`]) {
@@ -120,6 +145,16 @@ test("a live session lock rejects competing work and deletion, then releases aft
   await store.delete(saved.id);
   assert.deepEqual(await fs.readdir(directory), []);
   await assert.rejects(store.delete(saved.id), hasCode("SESSION_NOT_FOUND"));
+}));
+
+test("a replacement lock is not removed by the previous owner", async () => temporary(async (directory, store) => {
+  const id = store.newId(), path = join(directory, `${id}.lock`);
+  await store.withLock(id, async () => {
+    const owner = await fs.readFile(path, "utf8");
+    await fs.unlink(path);
+    await fs.writeFile(path, owner);
+  });
+  assert.equal(JSON.parse(await fs.readFile(path, "utf8")).pid, process.pid);
 }));
 
 test("a verifiably exited process's lock can be recovered, while a malformed or recovery lock is retained", async () => temporary(async (directory, store) => {

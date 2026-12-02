@@ -5,8 +5,9 @@ import { tmpdir } from "node:os";
 import type { ExecutionContext, MediaAsset, Platform, ResearchRequest, VideoIdentity } from "./contracts.js";
 import { assessDownloadedQuality, parseYtDlpMetadata, resolveSourceQuality, selectYtDlpFormat, type YtDlpMetadata } from "./media-quality.js";
 import { getFfmpegPath } from "./video-analysis.js";
-import { providerEnvironment } from "./provider-config.js";
+import { providerEnvironment, sensitiveSecrets } from "./provider-config.js";
 import { ProcessExecutionError, runProcess } from "./process.js";
+import { redactCredentialPatterns } from "./redaction.js";
 
 const require = createRequire(import.meta.url);
 
@@ -29,14 +30,19 @@ export function inspectDownloader(env: NodeJS.ProcessEnv = providerEnvironment()
 }
 
 export function safeDiagnostic(value: string): string {
-  let text = value.replace(/https?:\/\/[^\s"'<>]+/g, (raw) => {
-    try { const url = new URL(raw); return `${url.origin}${url.pathname}${url.search ? "?[query omitted]" : ""}`; }
-    catch { return "[URL omitted]"; }
-  }).replace(/\b(?:sk-|ghp_|github_pat_)[A-Za-z0-9_-]+/g, "[credential omitted]")
-    .replace(/(?:SESSDATA|bili_jct|authorization|cookie)\s*[:=]\s*[^\s,;]+/gi, "[credential omitted]");
-  for (const [key, secret] of Object.entries(process.env)) {
-    if (/(?:API_KEY|TOKEN|SECRET|PASSWORD)$/.test(key) && secret && secret.length >= 8) text = text.split(secret).join("[credential omitted]");
-  }
+  const redact = (text: string) => {
+    let safe = redactCredentialPatterns(text, "[credential omitted]");
+    for (const secret of sensitiveSecrets()) safe = safe.replaceAll(secret, "[credential omitted]");
+    return safe;
+  };
+  let text = redact(value).replace(/https?:\/\/[^\s"'<>]+/g, (raw) => {
+    try {
+      const url = new URL(raw);
+      url.username = ""; url.password = ""; url.hash = "";
+      url.pathname = redact(url.pathname);
+      return `${url.origin}${url.pathname}${url.search ? "?[query omitted]" : ""}`;
+    } catch { return "[URL omitted]"; }
+  });
   return text.slice(-1500);
 }
 
@@ -48,14 +54,15 @@ export function remainingTime(context: ExecutionContext): number {
 }
 
 export async function credentialArgs(platform: Platform): Promise<string[]> {
+  const env = providerEnvironment();
   const prefix = { bilibili: "BILIBILI", youtube: "YOUTUBE", xiaohongshu: "XIAOHONGSHU" }[platform];
-  const cookieFile = process.env[`${prefix}_COOKIES_FILE`]?.trim();
+  const cookieFile = env[`${prefix}_COOKIES_FILE`]?.trim();
   if (cookieFile) {
     const stat = await fs.stat(cookieFile).catch(() => undefined);
     if (!stat?.isFile()) throw new AcquisitionError("CONFIGURATION", `${prefix}_COOKIES_FILE must name an existing Netscape cookie file.`);
     return ["--cookies", path.resolve(cookieFile)];
   }
-  const browser = process.env[`${prefix}_COOKIES_FROM_BROWSER`]?.trim().toLowerCase();
+  const browser = env[`${prefix}_COOKIES_FROM_BROWSER`]?.trim().toLowerCase();
   if (!browser) return [];
   if (!["chrome", "edge", "firefox", "brave", "chromium", "safari", "opera", "vivaldi"].includes(browser)) {
     throw new AcquisitionError("CONFIGURATION", `${prefix}_COOKIES_FROM_BROWSER names an unsupported browser.`);

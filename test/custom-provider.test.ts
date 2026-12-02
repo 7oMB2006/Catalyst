@@ -7,9 +7,12 @@ import {
   analyzeImagesWithProvider,
   analyzeMediaWithProvider,
   analyzeTextWithProvider,
+  redactSensitiveText,
   transcribeAudioWithProvider,
 } from "../src/video-analysis.js";
 import { configuredVideoModel, runWithProviderSnapshot } from "../src/provider-config.js";
+import { sanitizeResearchSnapshot } from "../src/research-sessions.js";
+import { safeDiagnostic } from "../src/acquisition.js";
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j6S8AAAAASUVORK5CYII=", "base64");
 
@@ -144,5 +147,70 @@ test("provider settings are frozen for an invocation across hot reload", async (
       return configuredVideoModel();
     });
     assert.equal(observed, "model-a");
+  });
+});
+
+test("redaction includes secrets from the active snapshot and the live environment", async () => {
+  await withEnv({ CUSTOM_API_KEY: "old-snapshot-secret", BILIBILI_COOKIES_FILE: "C:/fixture/cookies.txt" }, async () => {
+    const result = runWithProviderSnapshot(() => {
+      process.env.CUSTOM_API_KEY = "new-live-secret";
+      return {
+        text: redactSensitiveText("old-snapshot-secret new-live-secret"),
+        diagnostic: safeDiagnostic("old-snapshot-secret new-live-secret"),
+        diagnosticUrl: safeDiagnostic("https://user:pass@example.com/old-snapshot-secret/file.mp4"),
+        snapshot: sanitizeResearchSnapshot({ error: "old-snapshot-secret new-live-secret" }),
+        cookiePath: redactSensitiveText("C:/fixture/cookies.txt"),
+        patterns: redactSensitiveText("sk-proj-abcdef ghp_abcdef github_pat_abcdef"),
+        authorization: redactSensitiveText("Authorization: Bearer sk-proj-abcdef"),
+        xAuthorization: redactSensitiveText("x-authorization: Bearer token-abc123"),
+        urlPath: redactSensitiveText("https://cdn.example.com/old-snapshot-secret/file.mp4"),
+        urlSnapshot: sanitizeResearchSnapshot({ canonicalUrl: "https://example.test/sk-proj-abcdef" }),
+        paths: sanitizeResearchSnapshot({ filepath: "/tmp/data", codepath: "/src", file_path: "/private/file", audioPath: "/private/audio", tokenCount: 12, myHeaders: ["value"], accessToken: "private-token", refreshToken: "private-refresh", clientSecret: "private-secret", authorizationHeader: "Bearer private-header", myApiKey: "private-api-key", userAccessToken: "private-access-token", dbPassword: "private-password", serviceSecretKey: "private-secret-key", webhookSecret: "private-webhook", mediaUrl: "https://cdn.example.com/private.mp4", apiKeys: ["plural-secret"], accessTokens: ["access-secrets"], "refresh-token": "hyphen-secret", accessKeyValue: "private-access-key", accessKeyValues: ["private-access-keys"], sessionKeyValue: "private-session-key", sessionKeyValues: ["private-session-keys"], "file-path": "/private/file", "audio-path": "/private/audio", mediaUrls: ["https://cdn.example.com/private.mp4"], downloadUrls: ["https://cdn.example.com/download.mp4"], filePaths: ["/private/file"], audioPaths: ["/private/audio"], "media-urls": ["https://cdn.example.com/private.mp4"], "file-paths": ["/private/file"] }),
+      };
+    });
+    assert.equal(result.text, "[redacted] [redacted]");
+    assert.equal(result.diagnostic, "[credential omitted] [credential omitted]");
+    assert.doesNotMatch(result.diagnosticUrl, /user:pass|old-snapshot-secret/);
+    assert.match(result.diagnosticUrl, /example\.com/);
+    assert.equal(result.snapshot.error, "[redacted] [redacted]");
+    assert.equal(result.cookiePath, "C:/fixture/cookies.txt");
+    assert.equal(result.patterns, "[redacted] [redacted] [redacted]");
+    assert.equal(result.authorization, "[redacted]");
+    assert.equal(result.xAuthorization, "[redacted]");
+    assert.doesNotMatch(result.urlPath, /old-snapshot-secret/);
+    assert.match(result.urlPath, /redacted/);
+    assert.doesNotMatch(result.urlSnapshot.canonicalUrl, /sk-proj-abcdef/);
+    assert.match(result.urlSnapshot.canonicalUrl, /redacted/);
+    assert.equal(result.paths.filepath, "[redacted]");
+    assert.equal(result.paths.codepath, "/src");
+    assert.equal(result.paths.file_path, "[redacted]");
+    assert.equal(result.paths.audioPath, "[redacted]");
+    assert.equal(result.paths.tokenCount, 12);
+    assert.equal(result.paths.myHeaders, "[redacted]");
+    assert.equal(result.paths.accessToken, "[redacted]");
+    assert.equal(result.paths.refreshToken, "[redacted]");
+    assert.equal(result.paths.clientSecret, "[redacted]");
+    assert.equal(result.paths.authorizationHeader, "[redacted]");
+    assert.equal(result.paths.myApiKey, "[redacted]");
+    assert.equal(result.paths.userAccessToken, "[redacted]");
+    assert.equal(result.paths.dbPassword, "[redacted]");
+    assert.equal(result.paths.serviceSecretKey, "[redacted]");
+    assert.equal(result.paths.webhookSecret, "[redacted]");
+    assert.equal(result.paths.mediaUrl, "[redacted]");
+    assert.equal(result.paths.apiKeys, "[redacted]");
+    assert.equal(result.paths.accessTokens, "[redacted]");
+    assert.equal(result.paths["refresh-token"], "[redacted]");
+    assert.equal(result.paths.accessKeyValue, "[redacted]");
+    assert.equal(result.paths.accessKeyValues, "[redacted]");
+    assert.equal(result.paths.sessionKeyValue, "[redacted]");
+    assert.equal(result.paths.sessionKeyValues, "[redacted]");
+    assert.equal(result.paths["file-path"], "[redacted]");
+    assert.equal(result.paths["audio-path"], "[redacted]");
+    assert.equal(result.paths.mediaUrls, "[redacted]");
+    assert.equal(result.paths.downloadUrls, "[redacted]");
+    assert.equal(result.paths.filePaths, "[redacted]");
+    assert.equal(result.paths.audioPaths, "[redacted]");
+    assert.equal(result.paths["media-urls"], "[redacted]");
+    assert.equal(result.paths["file-paths"], "[redacted]");
   });
 });

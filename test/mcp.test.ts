@@ -119,7 +119,11 @@ import { appendFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 const record = value => appendFileSync(process.env.CATALYST_TEST_REQUEST_LOG, JSON.stringify(value) + "\\n");
 const blocked = kind => { record({unexpected:kind}); throw new Error("Unexpected acquisition"); };
-cp.spawn = () => blocked("spawn"); cp.execFile = () => blocked("execFile"); syncBuiltinESMExports();
+const originalSpawn = cp.spawn;
+cp.spawn = (command, args, options) => command === process.execPath && Array.isArray(args) && args[0] === "-e"
+  ? originalSpawn(command, args, options)
+  : blocked("spawn");
+cp.execFile = () => blocked("execFile"); syncBuiltinESMExports();
 const json = value => new Response(JSON.stringify(value), {headers:{"Content-Type":"application/json"}});
 globalThis.fetch = async (input, init = {}) => {
   const url = new URL(typeof input === "string" ? input : input.url ?? input.toString());
