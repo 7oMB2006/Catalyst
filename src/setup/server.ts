@@ -6,6 +6,7 @@ import { configEnvironment, configState, saveConfig, SetupError } from "./config
 import { HOST_STARTUP_TIMEOUT_SEC, HOST_TOOL_TIMEOUT_SEC, launchConfig, readHostStatus, registerHost, requireEntry, type RunHost } from "./hosts.js";
 import { doctor } from "../doctor.js";
 import { catalystReloadFile, requestConfigReload } from "../config-reload.js";
+import { PlatformAuthManager, type PlatformAuthController } from "./platform-auth.js";
 
 const LIMIT = 64 * 1024;
 const staticFiles = {
@@ -18,7 +19,7 @@ const staticFiles = {
   "icons/codex.png": "image/png",
   "icons/claude-code.png": "image/png",
 };
-const guarded = new Set(["/api/config", "/api/doctor", "/api/hosts", "/api/reload"]);
+const guarded = new Set(["/api/config", "/api/doctor", "/api/hosts", "/api/reload", "/api/platform-auth"]);
 
 function json(res: ServerResponse, status: number, value: unknown) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" }).end(JSON.stringify(value));
@@ -51,6 +52,7 @@ interface SetupOptions {
   assets: URL;
   reloadFile?: string;
   diagnose?: typeof doctor;
+  platformAuth?: PlatformAuthController;
 }
 
 export async function startSetup(options: SetupOptions) {
@@ -59,6 +61,7 @@ export async function startSetup(options: SetupOptions) {
   const token = randomBytes(32).toString("hex");
   const launch = launchConfig(node, entry, envFile);
   const hostTimeouts = { startupTimeoutSec: HOST_STARTUP_TIMEOUT_SEC, toolTimeoutSec: HOST_TOOL_TIMEOUT_SEC };
+  const platformAuth = options.platformAuth ?? new PlatformAuthManager(envFile, env);
   const files = new Map(await Promise.all(Object.entries(staticFiles).map(async ([name, type]) => {
     const data = await readFile(new URL(name, assets));
     const html = name === "index.html";
@@ -75,6 +78,7 @@ export async function startSetup(options: SetupOptions) {
       return { configured: false, entryMatches: false, startupTimeoutSec: null, toolTimeoutSec: null, needsRepair: false, message: error instanceof Error ? error.message : "Host status is unavailable." };
     }
   };
+  const configPayload = async () => ({ ...await configState(envFile, env), envFile, launch, hostTimeouts, platformAuth: await platformAuth.status() });
 
   async function route(req: IncomingMessage, res: ServerResponse) {
     res.setHeader("Cache-Control", "no-store");
@@ -95,12 +99,16 @@ export async function startSetup(options: SetupOptions) {
       throw new SetupError(403, "Reload the local setup page.");
     }
     if (url === "/api/config" && req.method === "GET") {
-      json(res, 200, { ...await configState(envFile, env), envFile, launch, hostTimeouts });
+      json(res, 200, await configPayload());
       return;
     }
     if (url === "/api/hosts" && req.method === "GET") {
       const [codex, claude] = await Promise.all([hostStatus("codex"), hostStatus("claude")]);
       json(res, 200, { codex, claude });
+      return;
+    }
+    if (url === "/api/platform-auth" && req.method === "GET") {
+      json(res, 200, await platformAuth.status());
       return;
     }
     if (req.method === "POST") {
@@ -110,7 +118,7 @@ export async function startSetup(options: SetupOptions) {
         editing = true;
         try {
           await saveConfig(envFile, body.revision, body.values);
-          json(res, 200, { ...await configState(envFile, env), envFile, launch, hostTimeouts });
+          json(res, 200, await configPayload());
         } finally { editing = false; }
         return;
       }
@@ -131,6 +139,15 @@ export async function startSetup(options: SetupOptions) {
         } finally { registering = false; }
         return;
       }
+      if (url === "/api/platform-auth") {
+        const platform = body.platform;
+        if (platform !== "bilibili" && platform !== "xiaohongshu") throw new SetupError(400, "请选择 B 站或小红书。");
+        if (body.action === "start") await platformAuth.start(platform);
+        else if (body.action === "cancel") await platformAuth.cancel(platform);
+        else throw new SetupError(400, "请选择开始或取消登录。");
+        json(res, body.action === "start" ? 202 : 200, await platformAuth.status());
+        return;
+      }
       if (url === "/api/reload") {
         await requireEntry(entry);
         await requestConfigReload(reloadFile);
@@ -148,6 +165,7 @@ export async function startSetup(options: SetupOptions) {
       });
     });
   });
+  server.on("close", () => { void platformAuth.close(); });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => { server.off("error", reject); resolve(); });

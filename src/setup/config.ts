@@ -8,6 +8,8 @@ const fields = [
   "CODEX_VIDEO_PROVIDER", "GEMINI_VIDEO_MODEL", "STEPFUN_VIDEO_MODEL", "STEPFUN_ASR_MODEL", "STEPFUN_BASE_URL",
   "CUSTOM_BASE_URL", "CUSTOM_VIDEO_MODEL", "CUSTOM_ASR_MODEL",
   "FFMPEG_PATH", "YTDLP_PATH", "YTDLP_PYTHON",
+  "BILIBILI_COOKIES_FILE", "BILIBILI_COOKIES_FROM_BROWSER",
+  "XIAOHONGSHU_COOKIES_FILE", "XIAOHONGSHU_COOKIES_FROM_BROWSER",
 ] as const;
 const secrets = ["GEMINI_API_KEY", "STEPFUN_API_KEY", "CUSTOM_API_KEY"] as const;
 type Setting = (typeof fields)[number] | (typeof secrets)[number];
@@ -51,7 +53,17 @@ function assignment(key: Setting, value: string): string {
   throw new SetupError(422, "Cannot represent " + key + " as a single-line .env value.");
 }
 
+const configWrites = new Set<string>();
+
 export async function saveConfig(file: string, revision: unknown, values: unknown) {
+  const key = path.resolve(file);
+  if (configWrites.has(key)) throw new SetupError(409, "Another save is running. Try again shortly.");
+  configWrites.add(key);
+  try { return await saveConfigInner(file, revision, values); }
+  finally { configWrites.delete(key); }
+}
+
+async function saveConfigInner(file: string, revision: unknown, values: unknown) {
   if (typeof revision !== "string" || !values || typeof values !== "object" || Array.isArray(values)) {
     throw new SetupError(400, "Send a configuration revision and settings.");
   }
@@ -63,6 +75,9 @@ export async function saveConfig(file: string, revision: unknown, values: unknow
     }
     if (key === "CODEX_VIDEO_PROVIDER" && !["gemini", "stepfun", "custom"].includes(value)) {
       throw new SetupError(422, "Choose Gemini, StepFun or Custom.");
+    }
+    if (key.endsWith("_COOKIES_FROM_BROWSER") && value && !["chrome", "edge", "firefox", "brave", "chromium", "safari", "opera", "vivaldi"].includes(value.toLowerCase())) {
+      throw new SetupError(422, "Choose a supported browser name.");
     }
     if (key === "STEPFUN_BASE_URL" && value) {
       try { normalizeProviderBaseUrl(value, "STEPFUN_BASE_URL"); }
@@ -101,11 +116,12 @@ export async function saveConfig(file: string, revision: unknown, values: unknow
   if (Object.keys(roundTrip).length !== Object.keys(expected).length || Object.entries(expected).some(([key, value]) => roundTrip[key] !== value)) {
     throw new SetupError(422, "Cannot update this .env layout without affecting other settings.");
   }
-  if (next === old.source) return;
+  if (next === old.source) return old.revision;
   const tmp = path.join(path.dirname(file), ".catalyst-setup-" + randomUUID() + ".tmp");
   try {
     await writeFile(tmp, next, { flag: "wx", mode: 0o600 });
     if ((await readConfig(file)).revision !== revision) throw new SetupError(409, "The file changed. Reload the page before saving again.");
     await rename(tmp, file);
   } finally { await rm(tmp, { force: true }); }
+  return createHash("sha256").update(next).digest("hex");
 }

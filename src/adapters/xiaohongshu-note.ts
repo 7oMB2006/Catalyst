@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { AcquisitionError, remainingTime } from "../acquisition.js";
 import { ProcessExecutionError, runProcess } from "../process.js";
 import { getFfmpegPath } from "../video-analysis.js";
+import { platformCookieHeader } from "../platform-cookies.js";
 import type { ExecutionContext } from "../contracts.js";
 import type { NoteImages, NotePage, NoteResearchRequest, XiaohongshuNoteSource } from "../note-contracts.js";
 import { resolveXiaohongshuUrl } from "./xiaohongshu.js";
@@ -51,8 +52,9 @@ async function guardedFetch(initial: URL, kind: "note" | "image", context: Execu
     } else imageUrl(url.toString(), false);
     let response: Response;
     try {
+      const cookie = kind === "note" ? await platformCookieHeader("xiaohongshu", url.toString()) : undefined;
       response = await fetch(url, { redirect: "manual", credentials: "omit", signal,
-        headers: { "User-Agent": MOBILE_USER_AGENT, Accept: kind === "note" ? "text/html" : "image/jpeg,image/png,image/webp,image/gif", Referer: "https://www.xiaohongshu.com/" } });
+        headers: { "User-Agent": MOBILE_USER_AGENT, Accept: kind === "note" ? "text/html" : "image/jpeg,image/png,image/webp,image/gif", Referer: "https://www.xiaohongshu.com/", ...(cookie ? { Cookie: cookie } : {}) } });
     } catch (error) {
       signal.throwIfAborted();
       if (error instanceof AcquisitionError) throw error;

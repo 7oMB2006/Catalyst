@@ -5,6 +5,7 @@ import { assessDownloadedQuality, parseYtDlpMetadata, resolveSourceQuality, sele
 import { AcquisitionError, inspectDownloader, remainingTime } from "./acquisition.js";
 import { runProcess as execFile } from "./process.js";
 import { runWithProviderSnapshot, providerEnvironment } from "./provider-config.js";
+import { platformCookieHeader } from "./platform-cookies.js";
 import type { Captions, ExecutionContext } from "./contracts.js";
 
 
@@ -123,7 +124,9 @@ function apiError(endpoint: string, payload: unknown): Error {
 }
 
 async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(url, { signal, headers: { "User-Agent": "bilibili-video-research-mcp/0.1" } });
+  const cookie = new URL(url).origin === "https://api.bilibili.com" ? await platformCookieHeader("bilibili", url) : undefined;
+  const headers = { "User-Agent": "bilibili-video-research-mcp/0.1", ...(cookie ? { Cookie: cookie } : {}) };
+  const response = await fetch(url, { signal, redirect: cookie ? "error" : "follow", headers });
   if (!response.ok) throw new Error(`Bilibili request failed with HTTP ${response.status}.`);
   return response.json() as Promise<T>;
 }

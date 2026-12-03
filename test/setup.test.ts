@@ -6,6 +6,7 @@ import test from "node:test";
 import { parse } from "dotenv";
 import { startSetup } from "../src/setup/server.js";
 import type { RunHost } from "../src/setup/hosts.js";
+import type { PlatformAuthController } from "../src/setup/platform-auth.js";
 
 test("local setup saves shared settings without revealing keys or overwriting newer edits", async () => {
   const dir = await mkdtemp(join(tmpdir(), "catalyst setup "));
@@ -16,12 +17,31 @@ test("local setup saves shared settings without revealing keys or overwriting ne
   await writeFile(envFile, original);
   await writeFile(entry, "");
   const commands: Parameters<RunHost>[] = [];
+  const authCommands: Array<{ action: string; platform: string }> = [];
+  let authActive = false;
+  const platformAuth: PlatformAuthController = {
+    async start(platform) {
+      authCommands.push({ action: "start", platform });
+      authActive = true;
+    },
+    async cancel(platform) {
+      authCommands.push({ action: "cancel", platform });
+      authActive = false;
+    },
+    async status() {
+      return {
+        bilibili: { source: "file", phase: authActive ? "waiting" : "idle" },
+        xiaohongshu: { source: null, phase: "idle" },
+      };
+    },
+    async close() { authActive = false; },
+  };
   const launch = { type: "stdio", command: process.execPath, args: [entry], env: { DOTENV_CONFIG_PATH: envFile } };
   const claudeConfigDir = join(dir, "claude");
   await mkdir(claudeConfigDir);
   await writeFile(join(claudeConfigDir, ".claude.json"), JSON.stringify({ mcpServers: { catalyst: { ...launch, timeout: 1900000 } } }));
   const { url, server } = await startSetup({
-    envFile, entry, node: process.execPath, env: { CLAUDE_CONFIG_DIR: claudeConfigDir }, assets: new URL("../web/setup/", import.meta.url), reloadFile,
+    envFile, entry, node: process.execPath, env: { CLAUDE_CONFIG_DIR: claudeConfigDir }, assets: new URL("../web/setup/", import.meta.url), reloadFile, platformAuth,
     runHost: async (...args) => {
       commands.push(args);
       const host = args[0];
@@ -69,6 +89,17 @@ test("local setup saves shared settings without revealing keys or overwriting ne
     assert.ok(setupScript.includes('value: "step-5",'));
     assert.match(setupScript, /value: "step-5",[^\n]*channels: \["api", "step_plan"\]/);
     assert.match(setupScript, /value: "step-5-preview",[^\n]*channels: \["api", "step_plan"\]/);
+    for (const name of ["BILIBILI_COOKIES_FILE", "BILIBILI_COOKIES_FROM_BROWSER", "XIAOHONGSHU_COOKIES_FILE", "XIAOHONGSHU_COOKIES_FROM_BROWSER"]) {
+      assert.ok(page.includes(`name="${name}"`));
+    }
+    const bilibiliCard = page.slice(page.indexOf('data-auth-platform="bilibili"'), page.indexOf('data-auth-platform="xiaohongshu"'));
+    const xiaohongshuCard = page.slice(page.indexOf('data-auth-platform="xiaohongshu"'), page.indexOf('<div class="workspace">'));
+    assert.match(bilibiliCard, /配置 B 站[\s\S]*BILIBILI_COOKIES_FILE/);
+    assert.doesNotMatch(bilibiliCard, /XIAOHONGSHU_COOKIES/);
+    assert.match(xiaohongshuCard, /配置小红书[\s\S]*XIAOHONGSHU_COOKIES_FILE/);
+    assert.doesNotMatch(xiaohongshuCard, /BILIBILI_COOKIES/);
+    assert.doesNotMatch(page, /data-auth-action="capture"/);
+    assert.ok(setupScript.includes("platformAction"));
     assert.ok(page.includes('id="reload"'));
     assert.ok(page.includes('id="reload-status"'));
     assert.ok(setupScript.includes('api("reload"'));
@@ -89,9 +120,20 @@ test("local setup saves shared settings without revealing keys or overwriting ne
     const raw = await first.text();
     assert.equal(first.status, 200);
     assert.doesNotMatch(raw, /old-private-key/);
-    const { revision, configured, launch, hostTimeouts } = JSON.parse(raw);
+    const { revision, configured, launch, hostTimeouts, platformAuth: initialAuth } = JSON.parse(raw);
     assert.equal(configured.GEMINI_API_KEY, true);
     assert.deepEqual(hostTimeouts, { startupTimeoutSec: 120, toolTimeoutSec: 1900 });
+    assert.deepEqual(initialAuth.bilibili, { source: "file", phase: "idle" });
+    assert.deepEqual(await (await api("platform-auth")).json(), initialAuth);
+    assert.equal((await api("platform-auth", { platform: "other", action: "start" })).status, 400);
+    assert.equal((await api("platform-auth", { platform: "bilibili", action: "capture" })).status, 400);
+    assert.equal((await api("platform-auth", { platform: "bilibili", action: "start" }, { origin: "https://outside.invalid" })).status, 403);
+    const started = await api("platform-auth", { platform: "bilibili", action: "start" });
+    assert.equal(started.status, 202);
+    assert.equal((await started.json()).bilibili.phase, "waiting");
+    assert.equal((await (await api("platform-auth")).json()).bilibili.phase, "waiting");
+    assert.equal((await api("platform-auth", { platform: "bilibili", action: "cancel" })).status, 200);
+    assert.deepEqual(authCommands, [{ action: "start", platform: "bilibili" }, { action: "cancel", platform: "bilibili" }]);
 
     const settings = { revision, values: { CODEX_VIDEO_PROVIDER: "gemini", GEMINI_VIDEO_MODEL: "fixture-model", GEMINI_API_KEY: "", FFMPEG_PATH: join(dir, "has # space") } };
     assert.equal((await api("config", settings, { origin: "https://outside.invalid" })).status, 403);

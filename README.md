@@ -243,7 +243,9 @@ The existing tools remain available:
 
 The legacy Bilibili tool retains its strict default 1080p30 quality policy. The generic tool's default is available source quality. Existing `STEPFUN_*`, `GEMINI_*`, and `BILIBILI_*` settings remain supported.
 
-Authentication is explicit and platform-scoped. Set an authorized cookies file or browser source only for its intended platform; adapters do not reuse another platform's credentials. Xiaohongshu uses `XIAOHONGSHU_COOKIES_FILE` or `XIAOHONGSHU_COOKIES_FROM_BROWSER` when explicitly configured. Public metadata, selected captions/audio/video, and optional community content may be sent to the configured model provider.
+Authentication is explicit and platform-scoped. Set an authorized cookies file or browser source only for its intended platform; adapters do not reuse another platform's credentials. Xiaohongshu uses `XIAOHONGSHU_COOKIES_FILE` or `XIAOHONGSHU_COOKIES_FROM_BROWSER` when explicitly configured.
+
+After running `npm run setup`, choose **One-click login** on the Bilibili or Xiaohongshu card, then complete login in the dedicated browser window. It uses an isolated browser session and does not inspect your regular browser profile. Once the platform confirms login, Catalyst automatically saves the cookies locally under `~/.catalyst/auth/cookies/`, updates the shared configuration and closes the window. Cancellation and the three-minute confirmation timeout leave previous settings untouched. The page does not show cookie values; never share or commit the local file. Choose **Reload Catalyst** to apply the saved settings. Existing cookie files and browser sources for media downloads can be configured in each platform's own card. Public metadata, selected captions/audio/video, and optional community content may be sent to the configured model provider.
 
 ## Earlier workflow compatibility
 
