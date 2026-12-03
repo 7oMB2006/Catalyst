@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { promises as fs } from "node:fs";
+import { execFile, spawn } from "node:child_process";
+import { constants as fsConstants, promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import test from "node:test";
+import test, { before } from "node:test";
 import { fileURLToPath } from "node:url";
-import { configurationEnvironment, prepareLaunch, SetupError } from "../plugins/catalyst/server/runtime.mjs";
+import { promisify } from "node:util";
+import { checkDownloader, configurationEnvironment, prepareLaunch, SetupError } from "../plugins/catalyst/server/runtime.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const plugin = join(root, "plugins", "catalyst");
@@ -18,6 +19,21 @@ const values = {
   stepfun_asr_model: "stepaudio-2.5-asr",
   asr_language: "zh",
 };
+
+before(async () => {
+  try { await fs.access(join(root, "dist", "index.js")); }
+  catch {
+    const options = { cwd: root, timeout: 120_000, maxBuffer: 1024 * 1024 };
+    if (process.env.npm_execpath) {
+      await promisify(execFile)(process.execPath, [process.env.npm_execpath, "run", "build"], options);
+    } else {
+      await promisify(execFile)(process.platform === "win32" ? "npm.cmd" : "npm", ["run", "build"], {
+        ...options,
+        shell: process.platform === "win32",
+      });
+    }
+  }
+});
 
 async function filesBelow(directory) {
   const output = [];
@@ -91,6 +107,19 @@ test("independent settings map to an isolated Catalyst environment", () => {
   assert.equal(custom.CUSTOM_ASR_MODEL, "asr");
   assert.throws(() => configurationEnvironment({ values: { provider: "unknown" }, secrets: {} }), SetupError);
   assert.throws(() => configurationEnvironment({ values: { provider: "gemini", gemini_video_model: "fixture" }, secrets: {} }), SetupError);
+});
+
+test("downloader checks distinguish direct executables from Python scripts", async (t) => {
+  const calls = [];
+  t.mock.method(fs, "access", async (path, mode) => { calls.push([path, mode]); });
+  await checkDownloader({ YTDLP_PYTHON: "/fixture/python", YTDLP_PATH: "/fixture/yt-dlp" });
+  assert.deepEqual(calls, [
+    ["/fixture/python", fsConstants.X_OK],
+    ["/fixture/yt-dlp", fsConstants.R_OK],
+  ]);
+  calls.length = 0;
+  await checkDownloader({ YTDLP_PATH: "/fixture/yt-dlp" });
+  assert.deepEqual(calls, [["/fixture/yt-dlp", fsConstants.X_OK]]);
 });
 
 test("the external Catalyst runtime can be prepared for launch", async () => {

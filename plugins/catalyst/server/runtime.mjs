@@ -146,3 +146,17 @@ export async function checkExecutable(path, label) {
   if (!path) return;
   await fs.access(path, fsConstants.X_OK).catch(() => { throw new SetupError(`${label} is not executable.`); });
 }
+
+export async function checkReadable(path, label) {
+  if (!path) return;
+  await fs.access(path, fsConstants.R_OK).catch(() => { throw new SetupError(`${label} is not readable.`); });
+}
+
+export async function checkDownloader(environment) {
+  if (environment.YTDLP_PYTHON) {
+    await checkExecutable(environment.YTDLP_PYTHON, "yt-dlp Python");
+    await checkReadable(environment.YTDLP_PATH, "yt-dlp script");
+  } else {
+    await checkExecutable(environment.YTDLP_PATH, "yt-dlp");
+  }
+}

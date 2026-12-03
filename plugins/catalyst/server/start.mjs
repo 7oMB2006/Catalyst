@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { ConfigurationReader, clearInheritedCredentials } from "./configuration.mjs";
-import { checkExecutable, prepareLaunch, SetupError } from "./runtime.mjs";
+import { checkDownloader, checkExecutable, prepareLaunch, SetupError } from "./runtime.mjs";
 
 clearInheritedCredentials();
 
@@ -11,8 +11,7 @@ try {
   }
   const configuration = await new ConfigurationReader(new URL("../", import.meta.url)).current();
   const launch = await prepareLaunch(configuration, process.env);
-  await checkExecutable(launch.environment.YTDLP_PATH, "yt-dlp");
-  await checkExecutable(launch.environment.YTDLP_PYTHON, "yt-dlp Python");
+  await checkDownloader(launch.environment);
   await checkExecutable(launch.environment.FFMPEG_PATH, "FFmpeg");
 
   if (arguments_[0] === "--check") {
