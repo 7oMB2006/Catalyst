@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstat, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parse } from "dotenv";
+import { COOKIE_BROWSERS } from "../acquisition.js";
 import { normalizeProviderBaseUrl } from "../provider-config.js";
 
 const fields = [
@@ -76,7 +77,7 @@ async function saveConfigInner(file: string, revision: unknown, values: unknown)
     if (key === "CODEX_VIDEO_PROVIDER" && !["gemini", "stepfun", "custom"].includes(value)) {
       throw new SetupError(422, "Choose Gemini, StepFun or Custom.");
     }
-    if (key.endsWith("_COOKIES_FROM_BROWSER") && value && !["chrome", "edge", "firefox", "brave", "chromium", "safari", "opera", "vivaldi"].includes(value.toLowerCase())) {
+    if (key.endsWith("_COOKIES_FROM_BROWSER") && value && !COOKIE_BROWSERS.includes(value.toLowerCase())) {
       throw new SetupError(422, "Choose a supported browser name.");
     }
     if (key === "STEPFUN_BASE_URL" && value) {

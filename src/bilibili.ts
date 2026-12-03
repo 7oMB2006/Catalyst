@@ -2,9 +2,9 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { analyzeMediaWithProvider, analyzeTextWithProvider, createAudioTrack, createVideoWindow, createSilentVideo, createSilentWindow, getConfiguredVideoProvider, getFfmpegPath, removeTemporaryWindow, type MediaDetail } from "./video-analysis.js";
 import { assessDownloadedQuality, parseYtDlpMetadata, resolveSourceQuality, selectYtDlpFormat, type ResolvedSourceQuality, type SourceQualityReport, type SourceQualityRequest } from "./media-quality.js";
-import { AcquisitionError, inspectDownloader, remainingTime } from "./acquisition.js";
+import { AcquisitionError, credentialArgs, inspectDownloader, remainingTime } from "./acquisition.js";
 import { runProcess as execFile } from "./process.js";
-import { runWithProviderSnapshot, providerEnvironment } from "./provider-config.js";
+import { runWithProviderSnapshot } from "./provider-config.js";
 import { platformCookieHeader } from "./platform-cookies.js";
 import type { Captions, ExecutionContext } from "./contracts.js";
 
@@ -510,26 +510,6 @@ async function analyzeLongVisionVideo(source: string, duration: number, context:
   }
 }
 
-async function ytDlpCredentialArgs(): Promise<string[]> {
-  const cookieFile = providerEnvironment().BILIBILI_COOKIES_FILE?.trim();
-  const cookieBrowser = providerEnvironment().BILIBILI_COOKIES_FROM_BROWSER?.trim().toLowerCase();
-  if (cookieFile) {
-    const resolvedCookieFile = path.resolve(cookieFile);
-    const stats = await fs.stat(resolvedCookieFile).catch(() => undefined);
-    if (!stats?.isFile()) {
-      throw new Error("BILIBILI_COOKIES_FILE must point to an existing Netscape-format cookies.txt file.");
-    }
-  }
-  if (cookieBrowser && !["edge", "chrome", "firefox", "brave"].includes(cookieBrowser)) {
-    throw new Error("BILIBILI_COOKIES_FROM_BROWSER must name edge, chrome, firefox, or brave.");
-  }
-  return cookieFile
-    ? ["--cookies", path.resolve(cookieFile)]
-    : cookieBrowser
-      ? ["--cookies-from-browser", cookieBrowser]
-      : [];
-}
-
 async function probeVideoFormats(url: string, credentialArgs: string[], context: ExecutionContext): Promise<ReturnType<typeof parseYtDlpMetadata>> {
   const runtime = inspectDownloader();
   const { stdout } = await execFile(runtime.command, [
@@ -543,8 +523,8 @@ async function probeVideoFormats(url: string, credentialArgs: string[], context:
 }
 
 async function downloadVideo(url: string, directory: string, quality: ResolvedSourceQuality, context: ExecutionContext): Promise<DownloadedVideo> {
-  const credentialArgs = await ytDlpCredentialArgs();
-  const availableMetadata = await probeVideoFormats(url, credentialArgs, context);
+  const auth = await credentialArgs("bilibili");
+  const availableMetadata = await probeVideoFormats(url, auth, context);
   const selection = selectYtDlpFormat(availableMetadata, quality);
   let lastError: unknown;
 
@@ -556,7 +536,7 @@ async function downloadVideo(url: string, directory: string, quality: ResolvedSo
         ...runtime.prefixArgs,
         "--no-playlist", "--no-warnings", "--restrict-filenames", "--no-continue",
         "--ffmpeg-location", getFfmpegPath(),
-        ...credentialArgs,
+        ...auth,
         "-f", selection.selector,
         "--merge-output-format", "mp4",
         "--print-json",

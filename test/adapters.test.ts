@@ -6,6 +6,7 @@ import path from "node:path";
 import { getAdapter, BilibiliAdapter, YouTubeAdapter } from "../src/adapters/index.js";
 import { parseJson3Captions } from "../src/adapters/youtube.js";
 import { resolveBilibiliUrl } from "../src/adapters/bilibili.js";
+import { researchBilibiliVideo } from "../src/bilibili.js";
 import { credentialArgs, downloadMedia, inspectDownloader, runYtDlp } from "../src/acquisition.js";
 import type { ExecutionContext, ResearchRequest } from "../src/contracts.js";
 import { researchVideo } from "../src/research.js";
@@ -112,6 +113,30 @@ if(args.includes('--hang')){setTimeout(()=>{},5000);}else if(args.includes('--wr
 else {console.log(${JSON.stringify(JSON.stringify(source))});}`);
   return { directory, script, log, history };
 }
+
+test("legacy Bilibili passes every browser offered by setup to yt-dlp", async (t) => {
+  const fake = await fakeDownloader({ formats: [] });
+  t.after(() => fs.rm(fake.directory, { recursive: true, force: true }));
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes("/x/web-interface/view")) return Response.json({ code: 0, data: { aid: 1, cid: 2, duration: 30 } });
+    if (url.includes("/x/tag/archive/tags")) return Response.json({ code: 0, data: [] });
+    throw new Error("Unexpected request in Bilibili download fixture.");
+  });
+  const browsers = ["chrome", "edge", "firefox", "brave", "chromium", "safari", "opera", "vivaldi"];
+  for (const browser of browsers) {
+    await withEnv({ YTDLP_PATH: fake.script, YTDLP_PYTHON: process.execPath, BILIBILI_COOKIES_FILE: undefined, BILIBILI_COOKIES_FROM_BROWSER: browser }, () =>
+      researchBilibiliVideo({ url: "https://www.bilibili.com/video/BV1Dg5W69Ecx/", question: "What is shown?", mode: "vision", mediaDetail: "low", includeComments: false }));
+  }
+  const probes = (await fs.readFile(fake.history, "utf8")).trim().split("\n").map(line => JSON.parse(line) as string[]);
+  assert.equal(probes.length, browsers.length);
+  for (const [index, args] of probes.entries()) {
+    assert.ok(args.includes("--skip-download"));
+    const browserArg = args.indexOf("--cookies-from-browser");
+    assert.ok(browserArg >= 0);
+    assert.equal(args[browserArg + 1], browsers[index]);
+  }
+});
 
 test("YouTube uses manual or automatic language tracks and keeps platform credentials isolated", async () => {
   const fake = await fakeDownloader();
