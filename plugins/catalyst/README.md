@@ -65,3 +65,5 @@ Catalyst 仓库仍保留 `npm run setup` 本地 Web 设置页，用于 Provider�
 ## 许可证
 
 Catalyst 代码与文字采用 MIT 许可证，见 `LICENSE`。`server/configuration.mjs` 保留 DFSC 公共配置读取器的来源和 MIT 许可，见 `server/UPSTREAM.md` 与 `server/DFSC-LICENSE`。
+
+`icon.png` 来自 Catalyst Web 设置页顶栏的 `brand-mark` 标识（`web/setup/style.css` 与 `web/setup/index.html`），按插件图标尺寸重新栅格化，不使用第三方图片素材。
