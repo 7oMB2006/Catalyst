@@ -1,0 +1,19 @@
+{
+  "id": "catalyst",
+  "name": "Catalyst Video Research",
+  "repository": "https://github.com/7oMB2006/Catalyst",
+  "description": "Cross-platform video and image-note research with explicit evidence, source-time precision and resumable long-video checkpoints. Requires a separately installed Catalyst runtime.",
+  "version": "0.1.0-preview.1",
+  "icon": "icon.png",
+  "skills": ["skills"],
+  "commands": ["commands"],
+  "mcpServers": {
+    "research": {
+      "command": "node",
+      "args": ["server/start.mjs"],
+      "env": { "STEPFUN_API_KEY": "DFSC_INDEPENDENT_PLUGIN" },
+      "startup_timeout_sec": 120,
+      "tool_timeout_sec": 1900
+    }
+  }
+}

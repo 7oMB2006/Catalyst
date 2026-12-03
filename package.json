@@ -11,8 +11,9 @@
     "dev": "tsx src/index.ts",
     "doctor": "node dist/doctor.js",
     "setup": "node dist/setup.js",
-    "test": "tsx --test test/*.test.ts",
+    "test": "tsx --test test/*.test.ts && npm run test:dfsc-plugin",
     "test:core": "tsx --test --test-name-pattern=^core: test/adapters.test.ts test/mcp.test.ts test/note-research.test.ts",
+    "test:dfsc-plugin": "node --test test/dfsc-plugin.test.mjs",
     "task": "node dist/research-task-cli.js"
   },
   "engines": {

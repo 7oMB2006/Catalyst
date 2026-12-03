@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "modelConnection": "independent",
+  "consumer": { "kind": "json-file-v1", "server": "research" },
+  "groups": [
+    {
+      "id": "runtime",
+      "title": "Catalyst 运行时 / Catalyst Runtime",
+      "fields": [
+        { "id": "runtime_directory", "label": "Catalyst 源码目录 / Catalyst Checkout", "type": "path", "selection": "directory", "required": true, "help": "填写已完成 npm ci 和 npm run build 的 Catalyst 仓库绝对路径。" }
+      ]
+    },
+    {
+      "id": "provider",
+      "title": "模型连接 / Model Connection",
+      "fields": [
+        { "id": "provider", "label": "提供商 / Provider", "type": "enum", "required": true, "default": "stepfun", "options": [
+          { "value": "stepfun", "label": "StepFun" },
+          { "value": "gemini", "label": "Gemini" },
+          { "value": "custom", "label": "OpenAI Compatible" }
+        ] },
+        { "id": "stepfun_base_url", "label": "StepFun 接口地址 / StepFun Endpoint", "type": "text", "default": "https://api.stepfun.com/v1", "maxLength": 512, "help": "StepFun 官方 API 或 Step Plan 地址；Gemini 与 Custom 模式忽略。" },
+        { "id": "stepfun_api_key", "label": "StepFun API Key", "type": "secret", "help": "StepFun 模式必填；保存后不可回读。" },
+        { "id": "stepfun_video_model", "label": "StepFun 读取模型 / Reader Model", "type": "text", "default": "step-3.7-flash", "maxLength": 160 },
+        { "id": "stepfun_asr_model", "label": "StepFun 转写模型 / ASR Model", "type": "text", "default": "stepaudio-2.5-asr", "maxLength": 160 },
+        { "id": "asr_language", "label": "默认转写语言 / ASR Language", "type": "text", "default": "zh", "maxLength": 20, "help": "请求未指定语言时使用，例如 zh 或 en。" },
+        { "id": "gemini_api_key", "label": "Gemini API Key", "type": "secret", "help": "Gemini 模式必填；保存后不可回读。" },
+        { "id": "gemini_video_model", "label": "Gemini 模型 / Gemini Model", "type": "text", "maxLength": 160, "help": "填写账户实际可用且支持所需图片、视频或音频输入的模型 ID。" },
+        { "id": "custom_base_url", "label": "Custom Base URL", "type": "text", "maxLength": 512, "help": "OpenAI 兼容端点根地址；本地服务可填 HTTP，远程服务应使用 HTTPS。" },
+        { "id": "custom_api_key", "label": "Custom API Key", "type": "secret", "help": "可选；本地无鉴权服务可留空。" },
+        { "id": "custom_video_model", "label": "Custom 读取模型 / Reader Model", "type": "text", "maxLength": 160 },
+        { "id": "custom_asr_model", "label": "Custom 转写模型 / ASR Model", "type": "text", "maxLength": 160 }
+      ]
+    },
+    {
+      "id": "tools",
+      "title": "外部工具 / External Tools",
+      "fields": [
+        { "id": "ytdlp_path", "label": "yt-dlp 路径 / yt-dlp Path", "type": "path", "selection": "file", "help": "留空使用 Catalyst 依赖或 PATH 中的 yt-dlp。" },
+        { "id": "ytdlp_python", "label": "yt-dlp Python 路径 / Python Path", "type": "path", "selection": "file", "help": "仅外部 Python 版 yt-dlp 需要。" },
+        { "id": "ffmpeg_path", "label": "FFmpeg 路径 / FFmpeg Path", "type": "path", "selection": "file", "help": "留空使用 Catalyst 自带或 PATH 中的 FFmpeg。" }
+      ]
+    },
+    {
+      "id": "platforms",
+      "title": "平台授权（按需） / Platform Access",
+      "fields": [
+        { "id": "bilibili_cookies_file", "label": "Bilibili Cookie 文件", "type": "path", "selection": "file" },
+        { "id": "youtube_cookies_file", "label": "YouTube Cookie 文件", "type": "path", "selection": "file" },
+        { "id": "xiaohongshu_cookies_file", "label": "小红书 Cookie 文件", "type": "path", "selection": "file", "help": "当前主要用于小红书视频下载；图文页面仍使用匿名路径。" }
+      ]
+    }
+  ]
+}
