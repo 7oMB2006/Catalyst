@@ -245,7 +245,9 @@ macOS 优先通过可用的 Swift/Vision 执行本地 OCR；其他环境或缺�
 
 旧 B 站工具保留默认严格要求 1080p30 的画质语义；通用工具默认使用实际可用源。已有 `STEPFUN_*`、`GEMINI_*`、`BILIBILI_*` 配置继续兼容。
 
-认证按平台显式配置。仅为指定平台设置已授权的 Cookie 文件或浏览器来源，各 Adapter 不复用其他平台的凭据。小红书仅使用显式设置的 `XIAOHONGSHU_COOKIES_FILE` 或 `XIAOHONGSHU_COOKIES_FROM_BROWSER`。公开元数据、选定字幕或媒体，以及可选社区内容，可能发送到配置的模型 Provider。
+认证按平台显式配置。仅为指定平台设置已授权的 Cookie 文件或浏览器来源，各 Adapter 不复用其他平台的凭据。小红书仅使用显式设置的 `XIAOHONGSHU_COOKIES_FILE` 或 `XIAOHONGSHU_COOKIES_FROM_BROWSER`。
+
+运行 `npm run setup` 后，在 B 站或小红书的独立卡片点「一键登录」，由你在官方窗口扫码或登录。窗口使用独立浏览器会话，不读取日常浏览器的登录态。Catalyst 只在平台确认已登录后自动保存 Cookie 到本机 `~/.catalyst/auth/cookies/`、更新共享配置并关闭窗口，无需回到页面确认。未确认可取消，最多等待 3 分钟；取消或确认超时不会覆盖原有设置。Cookie 值不显示在设置页，也不要分享或提交 Cookie 文件。保存后点击「重载 Catalyst」应用。已有 Cookie 文件或用于媒体下载的浏览器来源，可在对应卡片中手动配置。公开元数据、选定字幕或媒体，以及可选社区内容，可能发送到配置的模型 Provider。
 
 ## 旧研究流程兼容
 

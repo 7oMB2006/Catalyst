@@ -69,7 +69,7 @@ fieldset { min-inline-size: 0; border: 0; margin: 0; padding: 0; }
 .field-grid { margin-top: 19px; row-gap: 14px; }
 .field { display: block; font-size: 13px; font-weight: 600; }
 .field small { font-size: 11px; color: var(--muted); font-weight: 400; }
-.field input {
+.field input, .field select {
   display: block; width: 100%; height: 41px; padding: 0 11px; margin-top: 6px; border: 1px solid #cfd2c8;
   border-radius: 6px; background: #fff; color: var(--ink); font: 13px var(--mono);
 }
@@ -128,6 +128,26 @@ button:disabled { opacity: .55; cursor: default; }
 .host-timeout { margin: 0 0 8px; color: var(--muted); font-size: 12px; }
 .host-meta { margin: 0 0 6px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .host-repair { min-height: 30px; margin: 0 0 10px; padding: 4px 9px; font-size: 12px; }
+.platform-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 16px; margin-top: 22px; }
+.panel.auth-card { padding-block: 18px 0; }
+.auth-row { display: flex; align-items: center; gap: 10px; }
+.auth-row h2 { font-size: 18px; }
+.auth-brand { display: grid; place-items: center; width: 30px; aspect-ratio: 1; border-radius: 7px; background: #e8f4fa; color: #145a76; font-weight: 700; }
+[data-auth-platform="xiaohongshu"] .auth-brand { background: #fbeae9; color: #a5283a; }
+.auth-state { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.auth-state[data-state="ok"] { color: #32603d; }
+.auth-state[data-state="warning"] { color: #815311; }
+.auth-description { color: var(--muted); font-size: 13px; margin-top: 8px; }
+.auth-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 12px; }
+.auth-settings { margin-top: 12px; }
+.auth-settings[open] { padding-bottom: 16px; }
+.auth-settings form .field { margin-bottom: 10px; }
+.auth-card :where(input, select) { min-width: 0; }
+.auth-card select:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+@media (max-width: 560px) {
+  .platform-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 14px; }
+  .auth-actions button { min-height: 44px; }
+}
 .other-hosts { margin-top: 5px; }
 .other-hosts[open] { padding-bottom: 10px; }
 pre { margin: 10px 0; padding: 14px; border-radius: 7px; overflow: auto; background: #292e29; color: #f2f3e8; font: 12px/1.65 var(--mono); }

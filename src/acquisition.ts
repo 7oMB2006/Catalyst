@@ -53,6 +53,8 @@ export function remainingTime(context: ExecutionContext): number {
   return Math.min(remaining, 2_147_483_647);
 }
 
+export const COOKIE_BROWSERS: readonly string[] = ["chrome", "edge", "firefox", "brave", "chromium", "safari", "opera", "vivaldi"];
+
 export async function credentialArgs(platform: Platform): Promise<string[]> {
   const env = providerEnvironment();
   const prefix = { bilibili: "BILIBILI", youtube: "YOUTUBE", xiaohongshu: "XIAOHONGSHU" }[platform];
@@ -64,7 +66,7 @@ export async function credentialArgs(platform: Platform): Promise<string[]> {
   }
   const browser = env[`${prefix}_COOKIES_FROM_BROWSER`]?.trim().toLowerCase();
   if (!browser) return [];
-  if (!["chrome", "edge", "firefox", "brave", "chromium", "safari", "opera", "vivaldi"].includes(browser)) {
+  if (!COOKIE_BROWSERS.includes(browser)) {
     throw new AcquisitionError("CONFIGURATION", `${prefix}_COOKIES_FROM_BROWSER names an unsupported browser.`);
   }
   return ["--cookies-from-browser", browser];

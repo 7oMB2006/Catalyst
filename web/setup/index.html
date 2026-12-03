@@ -20,10 +20,60 @@
       <canvas id="terrain" aria-hidden="true" width="580" height="200"></canvas>
       <div class="banner-copy">
         <h1>本地设置</h1>
-        <p>管理模型、工具路径与 <span>MCP 宿主连接。</span></p>
+        <p>管理平台登录、模型配置与 MCP 宿主连接。</p>
       </div>
     </header>
     <noscript>请启用 JavaScript 使用本地设置页。</noscript>
+    <div class="platform-grid">
+      <section class="panel auth-card" data-auth-platform="bilibili" aria-labelledby="bilibili-auth-heading">
+        <header class="auth-row">
+          <span class="auth-brand" aria-hidden="true">B</span><h2 id="bilibili-auth-heading">B 站</h2>
+          <span class="auth-state" data-auth-state>正在读取</span>
+        </header>
+        <p class="auth-description">用于读取需要登录的 B 站视频和字幕。</p>
+        <div class="auth-actions">
+          <button type="button" class="primary" data-auth-action="start" aria-label="一键登录 B 站" disabled>一键登录</button>
+          <button type="button" data-auth-action="cancel" aria-label="取消 B 站登录" hidden>取消</button>
+        </div>
+        <p class="status" data-auth-message role="status"></p>
+        <details class="auth-settings">
+          <summary>配置 B 站</summary>
+          <form data-auth-form autocomplete="off">
+            <fieldset disabled>
+              <p>也可以指定已有 Cookie 文件或浏览器。文件优先，不要将 Cookie 正文粘贴到这里。</p>
+              <label class="field">Cookie 文件路径<input name="BILIBILI_COOKIES_FILE" placeholder="本机 cookies.txt 路径" spellcheck="false"></label>
+              <label class="field">媒体下载的浏览器来源<select name="BILIBILI_COOKIES_FROM_BROWSER"><option value="">不使用浏览器</option><option>chrome</option><option>edge</option><option>firefox</option><option>brave</option><option>chromium</option><option>safari</option><option>opera</option><option>vivaldi</option></select></label>
+              <button type="submit">保存 B 站配置</button>
+            </fieldset>
+          </form>
+          <p class="status" data-auth-config-message role="status"></p>
+        </details>
+      </section>
+      <section class="panel auth-card" data-auth-platform="xiaohongshu" aria-labelledby="xiaohongshu-auth-heading">
+        <header class="auth-row">
+          <span class="auth-brand" aria-hidden="true">红</span><h2 id="xiaohongshu-auth-heading">小红书</h2>
+          <span class="auth-state" data-auth-state>正在读取</span>
+        </header>
+        <p class="auth-description">用于读取需要登录的小红书图文和视频。</p>
+        <div class="auth-actions">
+          <button type="button" class="primary" data-auth-action="start" aria-label="一键登录小红书" disabled>一键登录</button>
+          <button type="button" data-auth-action="cancel" aria-label="取消小红书登录" hidden>取消</button>
+        </div>
+        <p class="status" data-auth-message role="status"></p>
+        <details class="auth-settings">
+          <summary>配置小红书</summary>
+          <form data-auth-form autocomplete="off">
+            <fieldset disabled>
+              <p>也可以指定已有 Cookie 文件或浏览器。文件优先，不要将 Cookie 正文粘贴到这里。</p>
+              <label class="field">Cookie 文件路径<input name="XIAOHONGSHU_COOKIES_FILE" placeholder="本机 cookies.txt 路径" spellcheck="false"></label>
+              <label class="field">媒体下载的浏览器来源<select name="XIAOHONGSHU_COOKIES_FROM_BROWSER"><option value="">不使用浏览器</option><option>chrome</option><option>edge</option><option>firefox</option><option>brave</option><option>chromium</option><option>safari</option><option>opera</option><option>vivaldi</option></select></label>
+              <button type="submit">保存小红书配置</button>
+            </fieldset>
+          </form>
+          <p class="status" data-auth-config-message role="status"></p>
+        </details>
+      </section>
+    </div>
     <div class="workspace">
       <section class="panel settings-panel" aria-labelledby="settings-heading">
         <header class="panel-title">

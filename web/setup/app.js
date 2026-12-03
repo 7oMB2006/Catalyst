@@ -11,7 +11,18 @@ const snippet = document.querySelector("#snippet");
 const copy = document.querySelector("#copy");
 const hostButtons = [...document.querySelectorAll("[data-host]")];
 const hostRepairButtons = [...document.querySelectorAll("[data-host-repair]")];
-const show = (target, message, state = "") => { target.textContent = message; target.dataset.state = state; };
+const authCards = [...document.querySelectorAll("[data-auth-platform]")];
+const authForm = card => card.querySelector("[data-auth-form]");
+const authFields = card => [...authForm(card).querySelectorAll("[name]")];
+const authPending = new Set();
+let authActionPending = false;
+let authSequence = 0;
+let authTimer;
+let authPollFailures = 0;
+const show = (target, message, state = "") => {
+  if (target.textContent !== message) target.textContent = message;
+  if (target.dataset.state !== state) target.dataset.state = state;
+};
 let current;
 
 const STEPFUN_BASE_PRESETS = [
@@ -167,9 +178,11 @@ function syncProvider() {
 }
 
 function fill(data) {
+  syncAuthFields(data);
   current = data;
   for (const [key, value] of Object.entries(data.values)) {
-    form.elements.namedItem(key).value = value;
+    const field = form.elements.namedItem(key);
+    if (field) field.value = value;
   }
   for (const name of ["gemini", "stepfun", "custom"]) {
     const key = name.toUpperCase() + "_API_KEY";
@@ -183,6 +196,7 @@ function fill(data) {
   if (data.hostTimeouts) {
     document.querySelector("#host-timeouts").textContent = `宿主启动超时 ${data.hostTimeouts.startupTimeoutSec} 秒 · 工具超时 ${data.hostTimeouts.toolTimeoutSec} 秒`;
   }
+  renderPlatformAuth(data.platformAuth);
   refreshHostStatuses();
 }
 
@@ -211,11 +225,115 @@ async function refreshHostStatuses() {
   }
 }
 
-function changedValues() {
+const authActive = status => status?.phase === "waiting" || status?.phase === "saving";
+const authMessages = {
+  idle: "", waiting: "请在专用窗口完成登录，确认后自动保存到本机。", saving: "正在保存登录态…",
+  saved: "登录态已保存。请点击「重载 Catalyst」应用。", cancelled: "已取消，原有配置未更改。",
+  expired: "未能在 3 分钟内确认登录。请重试。", error: "登录或保存未完成。请检查浏览器、网络或本地配置后重试。",
+};
+
+function authFieldValue(field, value) {
+  return field.tagName === "SELECT" ? value.trim().toLowerCase() : value;
+}
+
+function setAuthField(field, value) {
+  value = authFieldValue(field, value);
+  if (field.tagName === "SELECT" && ![...field.options].some(option => option.value === value)) {
+    field.add(new Option("现有配置（不支持）", value));
+  }
+  field.value = value;
+}
+
+function syncAuthFields(data, savedCard) {
+  for (const card of authCards) for (const field of authFields(card)) {
+    if (!current || card === savedCard || field.value.trim() === authFieldValue(field, current.values[field.name])) setAuthField(field, data.values[field.name]);
+  }
+}
+
+function syncAuthChange(card, change) {
+  if (!change || current.revision !== change.fromRevision || current.revision === change.revision) return;
+  for (const field of authFields(card)) {
+    const previous = current.values[field.name];
+    if (field.value.trim() === authFieldValue(field, previous)) setAuthField(field, change.values[field.name]);
+    current.values[field.name] = change.values[field.name];
+  }
+  current.revision = change.revision;
+}
+
+function renderPlatformAuth(statuses) {
+  if (!statuses) return;
+  current.platformAuth = statuses;
+  const hasActive = Object.values(statuses).some(authActive);
+  for (const card of authCards) {
+    const platform = card.dataset.authPlatform;
+    const status = statuses[platform];
+    const active = authActive(status);
+    const [file] = authFields(card);
+    const overridden = current.overrides.includes(file.name);
+    syncAuthChange(card, status.change);
+    const state = card.querySelector("[data-auth-state]");
+    show(state, active ? (status.phase === "saving" ? "正在保存" : "等待登录") : status.source ? "已配置" : "未配置", active ? "warning" : status.source ? "ok" : "");
+    const start = card.querySelector('[data-auth-action="start"]');
+    start.disabled = authActionPending || hasActive || overridden || authPending.has(card);
+    const cancel = card.querySelector('[data-auth-action="cancel"]');
+    cancel.hidden = status.phase !== "waiting";
+    cancel.disabled = authActionPending;
+    authForm(card).querySelector("fieldset").disabled = active || authPending.has(card);
+    const fallback = overridden ? "启动环境指定了 Cookie 文件，需在宿主配置中更改。" : status.source === "file" ? "来源：本机 Cookie 文件。" : status.source === "browser" ? "来源：媒体下载时读取浏览器。" : "";
+    const message = status.phase === "saved" && !status.source ? fallback : (authMessages[status.phase] || fallback);
+    show(card.querySelector("[data-auth-message]"), message, ["expired", "error"].includes(status.phase) ? "error" : status.phase === "saved" ? "ok" : "");
+  }
+  scheduleAuthPoll();
+}
+
+function scheduleAuthPoll() {
+  clearTimeout(authTimer);
+  if (!authActionPending && Object.values(current.platformAuth ?? {}).some(authActive)) authTimer = setTimeout(pollAuth, 1_500);
+}
+
+async function pollAuth() {
+  const sequence = authSequence;
+  try {
+    const result = await api("platform-auth");
+    if (sequence !== authSequence) return;
+    authPollFailures = 0;
+    renderPlatformAuth(result);
+  } catch {
+    if (sequence !== authSequence) return;
+    if (++authPollFailures < 4) scheduleAuthPoll();
+    else for (const card of authCards) if (authActive(current.platformAuth[card.dataset.authPlatform])) {
+      show(card.querySelector("[data-auth-message]"), "暂时无法读取状态。请刷新此页查看登录是否完成。", "error");
+    }
+  }
+}
+
+async function platformAction(card, action) {
+  const message = card.querySelector("[data-auth-message]");
+  if (action === "start" && Object.keys(changedValues(authForm(card))).length) {
+    show(message, "请先保存或还原这张卡片中的配置，再开始登录。", "error");
+    return;
+  }
+  authSequence++;
+  authActionPending = true;
+  renderPlatformAuth(current.platformAuth);
+  show(message, action === "start" ? "正在打开登录窗口…" : "正在取消…");
+  let failure;
+  try { current.platformAuth = await api("platform-auth", { platform: card.dataset.authPlatform, action }); }
+  catch (error) { failure = error.message; }
+  finally {
+    authActionPending = false;
+    authPollFailures = 0;
+    renderPlatformAuth(current.platformAuth);
+    if (failure) show(message, failure, "error");
+  }
+}
+
+function changedValues(target = form) {
   const values = {};
-  for (const [name, value] of new FormData(form)) {
+  for (const [name, value] of new FormData(target)) {
     const text = value.trim();
-    if (name.endsWith("_API_KEY") ? text : current.values[name] !== text) values[name] = text;
+    const previous = name.endsWith("_COOKIES_FROM_BROWSER") ? current.values[name].trim().toLowerCase() : current.values[name];
+    if (name.endsWith("_API_KEY") ? text : previous !== text) values[name] = text;
   }
   return values;
 }
@@ -310,6 +428,28 @@ async function hostAction(host, repair = false) {
 
 for (const button of hostButtons) button.addEventListener("click", () => hostAction(button.dataset.host));
 for (const button of hostRepairButtons) button.addEventListener("click", () => hostAction(button.dataset.hostRepair, true));
+for (const card of authCards) {
+  for (const button of card.querySelectorAll("[data-auth-action]")) {
+    button.addEventListener("click", () => platformAction(card, button.dataset.authAction));
+  }
+  const settings = authForm(card);
+  settings.addEventListener("submit", async event => {
+    event.preventDefault();
+    const message = card.querySelector("[data-auth-config-message]");
+    const values = changedValues(settings);
+    if (!Object.keys(values).length) { show(message, "没有需要保存的更改。"); return; }
+    authPending.add(card);
+    renderPlatformAuth(current.platformAuth);
+    show(message, "正在保存…");
+    try {
+      const data = await api("config", { revision: current.revision, values });
+      syncAuthFields(data, card);
+      current = data;
+      show(message, "已保存。请点击「重载 Catalyst」应用。", "ok");
+    } catch (error) { show(message, error.message, "error"); }
+    finally { authPending.delete(card); renderPlatformAuth(current.platformAuth); }
+  });
+}
 
 copy.addEventListener("click", async () => {
   const status = document.querySelector("#copy-status");
