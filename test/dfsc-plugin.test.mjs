@@ -124,7 +124,8 @@ test("Catalyst DFSC resource manifests and package boundaries are valid", async 
   assert.deepEqual(host.capabilities, ["model.text", "model.image", "model.video", "model.asr"]);
   assert.deepEqual(host.independentCapabilities, host.capabilities);
   const packageVersion = JSON.parse(await fs.readFile(join(root, "package.json"), "utf8")).version;
-  assert.equal(packageVersion, manifest.version);
+  const runtimeVersion = JSON.parse(await fs.readFile(join(plugin, "runtime", "package.json"), "utf8")).version;
+  assert.equal(runtimeVersion, packageVersion);
   assert.deepEqual(await fs.readFile(join(plugin, presentation.webui.managedEntry)), await fs.readFile(join(plugin, "server", "webui.mjs")));
   await fs.access(join(plugin, "runtime", "dist", "index.js"));
   await fs.access(join(plugin, "runtime", "node_modules", "playwright-core", "package.json"));

@@ -7,6 +7,10 @@
 - 设置 binding 不可用时降级为只读未配置页面，账户模型与 Agent 面板仍可使用。
 - 统一 Catalyst、MCP 与插件运行时版本为 `0.1.0-preview.4`。
 
+## 0.1.0-preview.3
+
+- 递增 DFSC 插件包版本，让已安装旧版 `0.1.0-preview.2` 的客户端能发现托管 WebUI 兼容性修复。内置 Catalyst runtime 不变。
+
 ## 0.1.0-preview.2
 
 - 插件包内置 Catalyst runtime、原 WebUI 和锁定版本的 Playwright Core；市场安装不再要求源码 checkout。
