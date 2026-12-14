@@ -5,7 +5,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { serializeNetscapeCookies, type StoredCookie } from "../platform-cookies.js";
-import { configEnvironment, configState, saveConfig, SetupError } from "./config.js";
+import { envConfiguration, SetupError, type SetupConfiguration } from "./config.js";
 
 const PLATFORMS = {
   bilibili: { prefix: "BILIBILI", site: "bilibili.com", login: "https://passport.bilibili.com/login", check: "https://api.bilibili.com/x/web-interface/nav", session: "SESSDATA" },
@@ -32,6 +32,7 @@ interface LoginWindow {
 }
 interface AuthOptions {
   directory?: string;
+  configuration?: SetupConfiguration;
   open?: (platform: AuthPlatform, channel: string | undefined, signal: AbortSignal) => Promise<LoginWindow>;
   intervalMs?: number;
   timeoutMs?: number;
@@ -82,7 +83,11 @@ export class PlatformAuthManager implements PlatformAuthController {
   private closed = false;
   private readonly outcomes: Partial<Record<AuthPlatform, { phase: Phase; change?: ConfigChange }>> = {};
 
-  constructor(private readonly envFile: string, private readonly env: NodeJS.ProcessEnv, private readonly options: AuthOptions = {}) {}
+  private readonly configuration: SetupConfiguration;
+
+  constructor(envFile: string, private readonly env: NodeJS.ProcessEnv, private readonly options: AuthOptions = {}) {
+    this.configuration = options.configuration ?? envConfiguration(envFile, env);
+  }
 
   async start(platform: AuthPlatform): Promise<void> {
     if (this.closed || this.active) throw new SetupError(409, "请等当前登录操作结束，或先取消。");
@@ -110,9 +115,10 @@ export class PlatformAuthManager implements PlatformAuthController {
     const sessionValues = (cookies: StoredCookie[]) => cookies.filter(cookie => cookie.name === target.session && cookie.value).map(cookie => cookie.value);
     let window: LoginWindow | undefined;
     try {
-      const baseline = await configEnvironment(this.envFile, this.env);
+      const baseline = await this.configuration.read();
       if (this.env[`${target.prefix}_COOKIES_FILE`] !== undefined) throw new Error("Host cookie file override.");
-      window = await (this.options.open ?? openWindow)(platform, baseline.CATALYST_LOGIN_BROWSER?.trim(), signal);
+      const preferred = this.options.configuration ? undefined : (await this.configuration.environment()).CATALYST_LOGIN_BROWSER?.trim();
+      window = await (this.options.open ?? openWindow)(platform, preferred, signal);
       while (!signal.aborted) {
         const candidates = sessionValues(await readCookies(window));
         if (candidates.length && confirmedLogin(platform, await window.verify().catch(() => null))) {
@@ -121,7 +127,7 @@ export class PlatformAuthManager implements PlatformAuthController {
           if (verified.length === 1 && candidates.length === 1 && candidates[0] === verified[0]) {
             signal.throwIfAborted();
             this.outcomes[platform] = { phase: "saving" };
-            const change = await this.persist(platform, cookies, baseline);
+            const change = await this.persist(platform, cookies, { ...baseline.values, ...this.env });
             this.outcomes[platform] = { phase: "saved", change };
             return;
           }
@@ -153,11 +159,11 @@ export class PlatformAuthManager implements PlatformAuthController {
       const content = serializeNetscapeCookies(cookies);
       if (Buffer.byteLength(content) > 1024 * 1024) throw new Error("Cookie file too large.");
       await fs.writeFile(temporary, content, { flag: "wx", mode: 0o600 });
-      const { revision: fromRevision, values } = await configState(this.envFile, this.env);
+      const { revision: fromRevision, values } = await this.configuration.read();
       if (Object.keys(fields).some(key => (baseline[key] ?? "") !== (this.env[key] ?? values[key]))) throw new Error("Cookie settings changed.");
       await fs.rename(temporary, filename);
       replaced = true;
-      const revision = await saveConfig(this.envFile, fromRevision, fields);
+      const revision = await this.configuration.save(fromRevision, fields);
       return { fromRevision, revision, values: fields };
     } catch (error) {
       if (replaced) {
@@ -172,7 +178,8 @@ export class PlatformAuthManager implements PlatformAuthController {
   }
 
   async status(): Promise<Record<AuthPlatform, PlatformAuthStatus>> {
-    const config = await configEnvironment(this.envFile, this.env);
+    const { values } = await this.configuration.read();
+    const config = { ...values, ...this.env };
     const status = (platform: AuthPlatform): PlatformAuthStatus => {
       const prefix = PLATFORMS[platform].prefix;
       const source = config[`${prefix}_COOKIES_FILE`]?.trim() ? "file" : config[`${prefix}_COOKIES_FROM_BROWSER`]?.trim() ? "browser" : null;

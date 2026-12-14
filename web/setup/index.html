@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="catalyst-setup" content="__SETUP_TOKEN__">
+  <meta name="catalyst-mode" content="__SETUP_MODE__">
   <title>Catalyst · 本地设置</title>
   <link rel="stylesheet" href="./style.css">
   <script src="./app.js" defer></script>
@@ -19,8 +20,8 @@
     <header class="banner">
       <canvas id="terrain" aria-hidden="true" width="580" height="200"></canvas>
       <div class="banner-copy">
-        <h1>本地设置</h1>
-        <p>管理平台登录、模型配置与 MCP 宿主连接。</p>
+        <h1 id="setup-title">本地设置</h1>
+        <p id="setup-summary">管理平台登录、模型配置与 MCP 宿主连接。</p>
       </div>
     </header>
     <noscript>请启用 JavaScript 使用本地设置页。</noscript>
@@ -78,7 +79,7 @@
       <section class="panel settings-panel" aria-labelledby="settings-heading">
         <header class="panel-title">
           <h2 id="settings-heading">模型配置</h2>
-          <p>选择 Catalyst 读取视频、图文和音频时使用的模型服务。</p>
+          <p id="model-source-description">选择 Catalyst 读取视频、图文和音频时使用的模型服务。</p>
         </header>
         <form id="settings" autocomplete="off">
           <fieldset id="editor" disabled>
@@ -146,7 +147,7 @@
                 <label class="field">转写模型<input name="CUSTOM_ASR_MODEL" placeholder="your-asr-model" spellcheck="false"></label>
               </div>
             </div>
-            <details class="tool-paths">
+            <details class="tool-paths" id="tool-paths">
               <summary>外部工具路径<span class="summary-note">可选</span></summary>
               <p>留空时使用默认工具，也可以指定可执行文件的路径。</p>
               <div class="field-grid">

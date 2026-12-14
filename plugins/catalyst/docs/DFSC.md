@@ -2,26 +2,16 @@
 
 ## 这是什么
 
-Catalyst 是跨平台来源研究 MCP。DFSC 插件包只提供启动器、标准配置、技能和命令；Catalyst 本体需要单独安装。
+Catalyst 是跨平台来源研究 MCP。`0.1.0-preview.2` 发布包带 Catalyst 本体和[原 WebUI](WEBUI.md)，兼容的 DFSC 宿主可按能力选择官方账户或独立模型连接。
 
-当前资源版本为 `0.1.0-preview.1`，使用独立 Provider 配置，不使用 DFSC 账户 Broker，也不包含 WebUI 前端。
+旧版 `0.1.0-preview.1` 需要外部 Catalyst，并且不声明 Broker 和 WebUI。
 
 ## 安装
 
 1. 准备 Node.js 24+。
-2. 单独克隆并构建 Catalyst：
-
-   ```sh
-   git clone https://github.com/7oMB2006/Catalyst.git
-   cd Catalyst
-   npm ci
-   npm run build
-   ```
-
-3. 在 DFSC 社区市场安装 `catalyst`。
-4. 在插件配置中填写 Catalyst checkout 的绝对路径。
-5. 选择 StepFun、Gemini 或 Custom，并填写对应模型连接。
-6. 保存后按提示重启会话。
+2. 安装 `catalyst` 发布包。在 WebUI 页启动服务后点「打开 WebUI」，不需要先保存配置。
+3. 在 DFSC 插件配置中为文本、图片、视频和转写分配来源；独立来源可使用 StepFun、Gemini 或 OpenAI 兼容服务。官方来源使用 DFSC 中选定的账户与模型，需要单独授权。
+4. 保存更改后，在 DFSC 重启当前会话以应用设置。需用外部工具时配置 yt-dlp 和 FFmpeg；需要复用已有 Catalyst 时，可在独立配置中指定同版运行时。
 
 服务标识为 `catalyst__research`。如果宿主没有加载它，先检查 Node.js、运行时路径、依赖和保存后的会话重启状态。
 
@@ -58,11 +48,9 @@ Catalyst 会访问平台、下载临时媒体并启动本地工具。媒体、�
 
 ## 停用与卸载
 
-在 DFSC 插件中心关闭 `catalyst__research` 服务或卸载插件即可停止 DFSC 侧加载。Catalyst 本体、用户 Cookie 和 session 文件需要按 Catalyst 文档单独管理。
+在 DFSC 插件中心关闭 `catalyst__research` 服务或卸载插件即可停止 DFSC 侧加载。卸载会移除包内本体；外部运行时和用户另存的 Cookie、进度记录不随插件删除。
 
 ## 已知未验证范围
 
-- DFSC 原生插件中心安装与真实 MCP 握手需在市场候选包上单独验收。
 - 真实平台、真实模型、账户计费和长时间运行需分别验证。
-- 当前资源未声明 DFSC Broker 能力，不能使用 DFSC 登录账户额度。
-- Catalyst 本地设置页不是 DFSC 插件 WebUI。
+- `npm run setup` 的独立设置页仍使用 Catalyst 自己的 `.env`。

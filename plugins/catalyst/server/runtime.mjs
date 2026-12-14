@@ -1,6 +1,7 @@
 import { constants as fsConstants, promises as fs } from "node:fs";
 import { createRequire } from "node:module";
 import { isAbsolute, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const operatingSystemKeys = new Set([
   "APPDATA", "COMSPEC", "HOME", "HOMEDRIVE", "HOMEPATH", "LANG", "LOCALAPPDATA",
@@ -63,27 +64,30 @@ export function isolatedEnvironment(parent = process.env) {
     operatingSystemKeys.has(key.toUpperCase()) && typeof value === "string"));
 }
 
-export function configurationEnvironment(configuration, parent = process.env) {
+export function configurationEnvironment(configuration, parent = process.env, { models = true, capabilities } = {}) {
   const { values = {}, secrets = {} } = configuration;
   const environment = isolatedEnvironment(parent);
   const provider = text(values, "provider") || "stepfun";
   if (!["stepfun", "gemini", "custom"].includes(provider)) throw new SetupError("Choose StepFun, Gemini or Custom.");
   environment.CODEX_VIDEO_PROVIDER = provider;
+  const direct = new Set(capabilities ?? ["model.text", "model.image", "model.video", "model.asr"]);
 
-  if (provider === "stepfun") {
+  if (models && provider === "stepfun") {
     environment.STEPFUN_API_KEY = secret(secrets, "stepfun_api_key", true);
     environment.STEPFUN_BASE_URL = endpoint(text(values, "stepfun_base_url") || "https://api.stepfun.com/v1", "StepFun endpoint");
     environment.STEPFUN_VIDEO_MODEL = model(text(values, "stepfun_video_model"), "step-3.7-flash", "StepFun reader model");
     environment.STEPFUN_ASR_MODEL = model(text(values, "stepfun_asr_model"), "stepaudio-2.5-asr", "StepFun ASR model");
     environment.STEPFUN_ASR_LANGUAGE = text(values, "asr_language", 20) || "zh";
-  } else if (provider === "gemini") {
+  } else if (models && provider === "gemini") {
     environment.GEMINI_API_KEY = secret(secrets, "gemini_api_key", true);
     environment.GEMINI_VIDEO_MODEL = model(text(values, "gemini_video_model"), "", "Gemini model");
-  } else {
+  } else if (models) {
     environment.CUSTOM_BASE_URL = endpoint(text(values, "custom_base_url"), "Custom base URL", true);
     environment.CUSTOM_API_KEY = secret(secrets, "custom_api_key");
-    environment.CUSTOM_VIDEO_MODEL = model(text(values, "custom_video_model"), "", "Custom reader model");
-    environment.CUSTOM_ASR_MODEL = model(text(values, "custom_asr_model"), "", "Custom ASR model");
+    if (["model.text", "model.image", "model.video"].some(capability => direct.has(capability)))
+      environment.CUSTOM_VIDEO_MODEL = model(text(values, "custom_video_model"), "", "Custom reader model");
+    if (direct.has("model.asr"))
+      environment.CUSTOM_ASR_MODEL = model(text(values, "custom_asr_model"), "", "Custom ASR model");
   }
 
   const paths = [
@@ -107,9 +111,10 @@ export function configurationEnvironment(configuration, parent = process.env) {
   return environment;
 }
 
-export async function prepareRuntime(values) {
+export async function prepareRuntime(values = {}) {
   if (Number(process.versions.node.split(".")[0]) < 24) throw new SetupError("Catalyst requires Node.js 24 or newer.");
-  const runtimeDirectory = await existingPath(text(values, "runtime_directory"), "Catalyst runtime directory", true);
+  const override = text(values, "runtime_directory");
+  const runtimeDirectory = await existingPath(override || fileURLToPath(new URL("../runtime/", import.meta.url)), "Catalyst runtime directory", true);
   let manifest;
   try {
     manifest = JSON.parse(await fs.readFile(join(runtimeDirectory, "package.json"), "utf8"));
@@ -121,10 +126,12 @@ export async function prepareRuntime(values) {
     if (!info.isFile()) throw new Error();
   } catch { throw new SetupError("Build Catalyst with npm run build before starting the plugin."); }
 
-  const require = createRequire(join(runtimeDirectory, "package.json"));
-  for (const dependency of ["dotenv", "@modelcontextprotocol/sdk/server/mcp.js", "@modelcontextprotocol/sdk/server/stdio.js", "@google/genai", "zod", "ffmpeg-static"]) {
-    try { require.resolve(dependency); }
-    catch { throw new SetupError("Catalyst dependencies are incomplete. Run npm ci in the selected runtime."); }
+  if (override) {
+    const require = createRequire(join(runtimeDirectory, "package.json"));
+    for (const dependency of ["dotenv", "@modelcontextprotocol/sdk/server/mcp.js", "@modelcontextprotocol/sdk/server/stdio.js", "@google/genai", "zod", "ffmpeg-static"]) {
+      try { require.resolve(dependency); }
+      catch { throw new SetupError("Catalyst dependencies are incomplete. Run npm ci in the selected runtime."); }
+    }
   }
 
   const provider = text(values, "provider") || "stepfun";
@@ -132,9 +139,9 @@ export async function prepareRuntime(values) {
   return { runtimeDirectory, entry, provider };
 }
 
-export async function prepareLaunch(configuration, parent = process.env) {
+export async function prepareLaunch(configuration, parent = process.env, options) {
   const runtime = await prepareRuntime(configuration.values);
-  const environment = configurationEnvironment(configuration, parent);
+  const environment = configurationEnvironment(configuration, parent, options);
   for (const field of ["ytdlp_path", "ytdlp_python", "ffmpeg_path", "bilibili_cookies_file", "youtube_cookies_file", "xiaohongshu_cookies_file"]) {
     const value = text(configuration.values, field);
     if (value) await existingPath(value, field);

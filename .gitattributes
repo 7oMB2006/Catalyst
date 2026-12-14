@@ -1,0 +1,3 @@
+plugins/catalyst/runtime/dist/*.js linguist-generated=true
+plugins/catalyst/runtime/THIRD_PARTY_NOTICES.txt linguist-generated=true
+plugins/catalyst/runtime/** whitespace=-trailing-space

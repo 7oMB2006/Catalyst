@@ -2,11 +2,12 @@ import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
-import { configEnvironment, configState, saveConfig, SetupError } from "./config.js";
+import { envConfiguration, SetupError, type SetupConfiguration } from "./config.js";
 import { HOST_STARTUP_TIMEOUT_SEC, HOST_TOOL_TIMEOUT_SEC, launchConfig, readHostStatus, registerHost, requireEntry, type RunHost } from "./hosts.js";
 import { doctor } from "../doctor.js";
 import { catalystReloadFile, requestConfigReload } from "../config-reload.js";
 import { PlatformAuthManager, type PlatformAuthController } from "./platform-auth.js";
+import { DfscTickets, issuePath, redeemPath } from "./dfsc-ticket.js";
 
 const LIMIT = 64 * 1024;
 const staticFiles = {
@@ -53,19 +54,23 @@ interface SetupOptions {
   reloadFile?: string;
   diagnose?: typeof doctor;
   platformAuth?: PlatformAuthController;
+  dfsc?: { configuration: SetupConfiguration; port: number; profile: string; tickets: DfscTickets };
 }
 
 export async function startSetup(options: SetupOptions) {
-  const { envFile, node, entry, env, runHost, assets, diagnose = doctor } = options;
+  const { envFile, node, entry, env, runHost, assets, diagnose = doctor, dfsc } = options;
+  const configuration = dfsc?.configuration ?? envConfiguration(envFile, env);
   const reloadFile = options.reloadFile ?? catalystReloadFile({ ...env, DOTENV_CONFIG_PATH: envFile });
   const token = randomBytes(32).toString("hex");
   const launch = launchConfig(node, entry, envFile);
   const hostTimeouts = { startupTimeoutSec: HOST_STARTUP_TIMEOUT_SEC, toolTimeoutSec: HOST_TOOL_TIMEOUT_SEC };
-  const platformAuth = options.platformAuth ?? new PlatformAuthManager(envFile, env);
+  const platformAuth = options.platformAuth ?? new PlatformAuthManager(envFile, env, dfsc
+    ? { directory: dfsc.profile, configuration } : undefined);
   const files = new Map(await Promise.all(Object.entries(staticFiles).map(async ([name, type]) => {
     const data = await readFile(new URL(name, assets));
     const html = name === "index.html";
-    const body = html ? data.toString("utf8").replace("__SETUP_TOKEN__", token) : data;
+    const body = html ? data.toString("utf8").replace("__SETUP_TOKEN__", dfsc ? "" : token)
+      .replace("__SETUP_MODE__", dfsc ? "dfsc" : "local") : data;
     return [html ? "/" : "/" + name, { type, body }] as const;
   })));
   let authority = "";
@@ -78,7 +83,8 @@ export async function startSetup(options: SetupOptions) {
       return { configured: false, entryMatches: false, startupTimeoutSec: null, toolTimeoutSec: null, needsRepair: false, message: error instanceof Error ? error.message : "Host status is unavailable." };
     }
   };
-  const configPayload = async () => ({ ...await configState(envFile, env), envFile, launch, hostTimeouts, platformAuth: await platformAuth.status() });
+  const configPayload = async () => ({ ...await configuration.read(),
+    ...(dfsc ? {} : { envFile, launch, hostTimeouts }), platformAuth: await platformAuth.status() });
 
   async function route(req: IncomingMessage, res: ServerResponse) {
     res.setHeader("Cache-Control", "no-store");
@@ -89,13 +95,22 @@ export async function startSetup(options: SetupOptions) {
     if (req.headers.host !== authority || (req.headers.origin !== undefined && req.headers.origin !== origin)
       || req.headers["sec-fetch-site"] === "cross-site") throw new SetupError(403, "Open the local setup URL printed in your terminal.");
     const url = req.url ?? "";
+    if (dfsc && req.method === "POST" && url === issuePath) {
+      json(res, 200, dfsc.tickets.issue(req, await requestJson(req)));
+      return;
+    }
+    if (dfsc && req.method === "POST" && url === redeemPath && req.headers.origin === origin) {
+      json(res, 200, dfsc.tickets.redeem(await requestJson(req)));
+      return;
+    }
     const asset = files.get(url);
     if (req.method === "GET" && asset !== undefined) {
       res.writeHead(200, { "Content-Type": asset.type }).end(asset.body);
       return;
     }
-    if (!guarded.has(url)) throw new SetupError(404, "Not found.");
-    if (req.headers["x-catalyst-setup"] !== token || (req.method !== "GET" && req.headers.origin !== origin)) {
+    if (!guarded.has(url) || dfsc && (url === "/api/hosts" || url === "/api/reload")) throw new SetupError(404, "Not found.");
+    const credential = req.headers["x-catalyst-setup"];
+    if ((dfsc ? !dfsc.tickets.permits(credential) : credential !== token) || (req.method !== "GET" && req.headers.origin !== origin)) {
       throw new SetupError(403, "Reload the local setup page.");
     }
     if (url === "/api/config" && req.method === "GET") {
@@ -117,7 +132,7 @@ export async function startSetup(options: SetupOptions) {
         if (editing) throw new SetupError(409, "Another save is running. Reload the page.");
         editing = true;
         try {
-          await saveConfig(envFile, body.revision, body.values);
+          await configuration.save(body.revision, body.values);
           json(res, 200, await configPayload());
         } finally { editing = false; }
         return;
@@ -125,7 +140,7 @@ export async function startSetup(options: SetupOptions) {
       if (url === "/api/doctor") {
         if (diagnosing) throw new SetupError(409, "A local check is already running.");
         diagnosing = true;
-        try { json(res, 200, await diagnose({ env: await configEnvironment(envFile, env) })); }
+        try { json(res, 200, await diagnose({ env: await configuration.environment() })); }
         finally { diagnosing = false; }
         return;
       }
@@ -168,8 +183,12 @@ export async function startSetup(options: SetupOptions) {
   server.on("close", () => { void platformAuth.close(); });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => { server.off("error", reject); resolve(); });
+    server.listen(dfsc?.port ?? 0, "127.0.0.1", () => { server.off("error", reject); resolve(); });
   });
   authority = "127.0.0.1:" + (server.address() as AddressInfo).port;
-  return { url: "http://" + authority, server };
+  return { url: "http://" + authority, server, close: async () => {
+    server.close();
+    server.closeAllConnections();
+    await platformAuth.close();
+  } };
 }

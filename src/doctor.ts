@@ -1,12 +1,9 @@
 import { execFile } from "node:child_process";
-import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { inspectDownloader } from "./acquisition.js";
 import { configuredCustomBaseUrl } from "./provider-config.js";
-
-const require = createRequire(import.meta.url);
-const ffmpegStatic = require("ffmpeg-static") as string | null;
+import { getFfmpegPath } from "./video-analysis.js";
 
 export interface DoctorCheck {
   id: "node" | "python" | "ffmpeg" | "yt_dlp" | "ejs" | "provider";
@@ -78,15 +75,11 @@ export async function doctor(options: DoctorOptions = {}): Promise<DoctorReport>
     ? { id: "node", status: "ok", code: "NODE_SUPPORTED", message: "Node.js meets Catalyst's minimum version.", executable: process.execPath, version }
     : { id: "node", status: "error", code: "NODE_UNSUPPORTED", message: "Catalyst requires Node.js 24 or newer.", version, hint: "Select Node.js >=24 before installing or starting Catalyst." });
 
-  const ffmpeg = env.FFMPEG_PATH?.trim() || ffmpegStatic;
-  if (!ffmpeg) {
-    checks.push({ id: "ffmpeg", status: "error", code: "FFMPEG_MISSING", message: "No FFmpeg executable is configured.", hint: "Install FFmpeg and set FFMPEG_PATH to its executable, or restore the ffmpeg-static binary." });
-  } else {
-    const result = await run(ffmpeg, ["-version"], 5_000);
-    checks.push(result.ok && /^ffmpeg version\s/i.test(result.stdout)
-      ? { id: "ffmpeg", status: "ok", code: "FFMPEG_AVAILABLE", message: "FFmpeg can be executed.", executable: ffmpeg, version: firstLine(result.stdout) }
-      : { id: "ffmpeg", status: "error", code: "FFMPEG_UNAVAILABLE", message: "The selected FFmpeg executable did not respond with a version.", executable: ffmpeg, hint: "Check FFMPEG_PATH, file permissions and the executable's platform/architecture." });
-  }
+  const ffmpeg = getFfmpegPath(env);
+  const result = await run(ffmpeg, ["-version"], 5_000);
+  checks.push(result.ok && /^ffmpeg version\s/i.test(result.stdout)
+    ? { id: "ffmpeg", status: "ok", code: "FFMPEG_AVAILABLE", message: "FFmpeg can be executed.", executable: ffmpeg, version: firstLine(result.stdout) }
+    : { id: "ffmpeg", status: "error", code: "FFMPEG_UNAVAILABLE", message: "The selected FFmpeg executable did not respond with a version.", executable: ffmpeg, hint: "Check PATH, FFMPEG_PATH, file permissions and the executable's platform/architecture." });
 
   try {
     const downloader = inspectDownloader(env);
@@ -116,8 +109,13 @@ export async function doctor(options: DoctorOptions = {}): Promise<DoctorReport>
     let problem: string | undefined;
     try {
       configuredCustomBaseUrl(env);
-      if (!env.CUSTOM_VIDEO_MODEL?.trim()) problem = "CUSTOM_VIDEO_MODEL is required for the custom provider.";
-      else if (!env.CUSTOM_ASR_MODEL?.trim()) problem = "CUSTOM_ASR_MODEL is required for the custom provider.";
+      if (env.CATALYST_DFSC_PLUGIN === "1") {
+        if (!env.CUSTOM_VIDEO_MODEL?.trim() && !env.CUSTOM_ASR_MODEL?.trim())
+          problem = "Configure at least one Custom reader or ASR model for the independent capabilities.";
+      } else {
+        if (!env.CUSTOM_VIDEO_MODEL?.trim()) problem = "CUSTOM_VIDEO_MODEL is required for the custom provider.";
+        else if (!env.CUSTOM_ASR_MODEL?.trim()) problem = "CUSTOM_ASR_MODEL is required for the custom provider.";
+      }
     } catch (error) { problem = error instanceof Error ? error.message : "The custom provider configuration is invalid."; }
     checks.push(problem
       ? { id: "provider", status: "error", code: "PROVIDER_CONFIG_INVALID", message: problem, hint: "Set CUSTOM_BASE_URL, CUSTOM_VIDEO_MODEL and CUSTOM_ASR_MODEL; CUSTOM_API_KEY is optional for local services." }

@@ -68,13 +68,18 @@ export class ConfigurationReader {
     this.folder = basename(this.directory);
     if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/u.test(this.folder)) fail();
   }
-  async current() {
+  async current(expected, { optional = false } = {}) {
     try {
       const bindingPath = `desktop-plugins/bindings/${this.folder}.json`;
-      const bindingBytes = await read(this.root, bindingPath);
+      const bindingBytes = await read(this.root, bindingPath).catch(error => {
+        if (optional && error?.code === "ENOENT") return undefined;
+        throw error;
+      });
+      if (!bindingBytes) return { values: {}, secrets: {}, revision: "unconfigured" };
       const binding = JSON.parse(bindingBytes.toString('utf8'));
       if (binding.version !== 1 || binding.revoked || !/^[a-f0-9-]{36}$/u.test(binding.instance)
-        || !/^[a-f0-9]{64}$/u.test(binding.revision)) fail();
+        || !/^[a-f0-9]{64}$/u.test(binding.revision)
+        || expected && (binding.instance !== expected.instance || binding.fingerprint !== expected.fingerprint)) fail();
       const receipts = JSON.parse((await read(this.root, 'desktop-plugins/installations.json', 1024 * 1024)).toString('utf8'));
       const matches = item => item.instance === binding.instance && item.folder === this.folder
         && item.id === binding.id && item.state === 'installed' && item.fingerprint === binding.fingerprint;

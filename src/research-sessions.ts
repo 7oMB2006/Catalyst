@@ -5,6 +5,7 @@ import { researchLongVideo } from "./long-video.js";
 import { ResearchSessionError, ResearchSessionStore, type ResearchSessionRecord } from "./research-session-store.js";
 import { getConfiguredVideoProvider, redactSensitiveText } from "./video-analysis.js";
 import { configuredAsrModel, configuredProviderEndpoint, configuredVideoModel, providerEnvironment, runWithProviderSnapshot, sensitiveSecrets } from "./provider-config.js";
+import { dfscModelRevision } from "./dfsc-model-routing.js";
 import { redactCredentialPatterns } from "./redaction.js";
 
 export interface SessionExecutionOptions {
@@ -39,6 +40,8 @@ const followUpSchema = z.strictObject({
 
 /** Compatibility identifies processing semantics, never a credential or signed source URL. */
 export function sessionCompatibility(request?: Pick<LongVideoRequest, "language">): string {
+  const binding = dfscModelRevision();
+  if (binding) return createHash("sha256").update(JSON.stringify(["dfsc-long-video-v1", binding, request?.language])).digest("hex");
   const provider = getConfiguredVideoProvider();
   return createHash("sha256").update(JSON.stringify({
     engine: "long-video-session-v1", provider,

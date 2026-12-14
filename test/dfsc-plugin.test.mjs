@@ -50,7 +50,7 @@ test("Catalyst DFSC resource manifests and package boundaries are valid", async 
   const presentation = JSON.parse(await fs.readFile(join(plugin, "dfsc.plugin.json"), "utf8"));
   const settings = JSON.parse(await fs.readFile(join(plugin, "dfsc.settings.json"), "utf8"));
   assert.equal(manifest.id, "catalyst");
-  assert.equal(manifest.version, "0.1.0-preview.1");
+  assert.equal(manifest.version, "0.1.0-preview.2");
   assert.equal(manifest.mcpServers.research.command, "node");
   assert.deepEqual(manifest.mcpServers.research.args, ["server/start.mjs"]);
   assert.equal(manifest.mcpServers.research.startup_timeout_sec, 120);
@@ -58,15 +58,29 @@ test("Catalyst DFSC resource manifests and package boundaries are valid", async 
   assert.equal(manifest.mcpServers.research.env.STEPFUN_API_KEY, "DFSC_INDEPENDENT_PLUGIN");
   assert.equal(presentation.schemaVersion, 1);
   assert.deepEqual(presentation.categories, ["research", "audio-video"]);
-  assert.equal(presentation.requirements.dfsc, "^1.0.0");
-  assert.equal(settings.modelConnection, "independent");
+  assert.equal(presentation.requirements.dfsc, ">=1.0.0 <1.1.0");
+  assert.equal(settings.modelConnection, undefined);
   assert.deepEqual(settings.consumer, { kind: "json-file-v1", server: "research" });
-  assert.equal(settings.groups.flatMap((group) => group.fields).some((field) => field.id === "runtime_directory" && field.required), true);
+  const settingIds = settings.groups.flatMap(group => group.fields.map(field => field.id));
+  assert.equal(presentation.webui.auth, "local-ticket-v1");
+  assert.ok(presentation.webui.settingsFields.every(field => settingIds.includes(field)));
+  assert.ok(!presentation.webui.settingsFields.includes("runtime_directory"));
+  await fs.access(join(plugin, presentation.webui.managedEntry));
+  await fs.access(join(plugin, presentation.webui.guide));
+  assert.equal(settings.groups.flatMap((group) => group.fields).some((field) => field.id === "runtime_directory" && field.required), false);
   await fs.access(join(plugin, "skills", "catalyst-research", "SKILL.md"));
   await fs.access(join(plugin, "commands", "catalyst.md"));
   await fs.access(join(plugin, "server", "start.mjs"));
   await fs.access(join(plugin, "server", "configuration.mjs"));
-  await assert.rejects(fs.access(join(plugin, "dfsc.host.json")), { code: "ENOENT" });
+  const host = JSON.parse(await fs.readFile(join(plugin, "dfsc.host.json"), "utf8"));
+  assert.equal(host.consumer.server, settings.consumer.server);
+  assert.deepEqual(host.capabilities, ["model.text", "model.image", "model.video", "model.asr"]);
+  assert.deepEqual(host.independentCapabilities, host.capabilities);
+  const packageVersion = JSON.parse(await fs.readFile(join(root, "package.json"), "utf8")).version;
+  assert.equal(packageVersion, manifest.version);
+  assert.deepEqual(await fs.readFile(join(plugin, presentation.webui.managedEntry)), await fs.readFile(join(plugin, "server", "webui.mjs")));
+  const { parseHostDeclaration } = await import("../plugins/catalyst/server/host-client/protocol.mjs");
+  assert.deepEqual(parseHostDeclaration(host, manifest).capabilities, host.capabilities);
 
   const icon = await fs.readFile(join(plugin, "icon.png"));
   assert.equal(icon.subarray(1, 4).toString(), "PNG");
@@ -74,7 +88,17 @@ test("Catalyst DFSC resource manifests and package boundaries are valid", async 
   assert.equal(icon.readUInt32BE(20), 512);
   assert.ok(icon.length <= 128 * 1024);
   const files = await filesBelow(plugin);
-  assert.equal(files.some((path) => /(?:^|[/\\])(?:node_modules|\.git|\.env|web)(?:[/\\]|$)/u.test(path)), false);
+  assert.ok(files.length > 0 && files.length < 1000);
+  let total = 0;
+  for (const path of files) {
+    const info = await fs.stat(path);
+    total += info.size;
+    assert.ok(info.size <= 8 * 1024 * 1024, `${path} exceeds the per-file market limit`);
+    assert.equal(/(?:^|[/\\])(?:\.git|\.env|test-results)(?:[/\\]|$)/u.test(path), false, path);
+    assert.equal(/(?:^|[/\\])web(?:[/\\]|$)/u.test(path) && !/[\\/]runtime[\\/]web[\\/]setup[\\/]/u.test(path), false, path);
+    assert.equal(/(?:^|[/\\])node_modules(?:[/\\]|$)/u.test(path) && !/[\\/]runtime[\\/]node_modules[\\/]playwright-core[\\/]/u.test(path), false, path);
+  }
+  assert.ok(total <= 32 * 1024 * 1024);
 });
 
 test("independent settings map to an isolated Catalyst environment", () => {
@@ -105,6 +129,12 @@ test("independent settings map to an isolated Catalyst environment", () => {
   assert.equal(custom.CUSTOM_API_KEY, "");
   assert.equal(custom.CUSTOM_VIDEO_MODEL, "reader");
   assert.equal(custom.CUSTOM_ASR_MODEL, "asr");
+  const customTextOnly = configurationEnvironment({
+    values: { provider: "custom", custom_base_url: "http://127.0.0.1:1234/v1", custom_video_model: "reader" },
+    secrets: {},
+  }, {}, { capabilities: ["model.text"] });
+  assert.equal(customTextOnly.CUSTOM_VIDEO_MODEL, "reader");
+  assert.equal(customTextOnly.CUSTOM_ASR_MODEL, undefined);
   assert.throws(() => configurationEnvironment({ values: { provider: "unknown" }, secrets: {} }), SetupError);
   assert.throws(() => configurationEnvironment({ values: { provider: "gemini", gemini_video_model: "fixture" }, secrets: {} }), SetupError);
 });
@@ -129,6 +159,18 @@ test("the external Catalyst runtime can be prepared for launch", async () => {
   assert.equal(launch.provider, "stepfun");
   assert.equal(launch.environment.STEPFUN_API_KEY, "fixture-stepfun-key");
   await assert.rejects(prepareLaunch({ values: { runtime_directory: join(tmpdir(), "missing-catalyst-runtime") }, secrets: {} }), SetupError);
+});
+
+test("Broker-only launch keeps local runtime and platform settings without exporting independent keys", async () => {
+  const cookieFile = join(root, "package.json");
+  const launch = await prepareLaunch({
+    values: { ...values, bilibili_cookies_file: cookieFile },
+    secrets: { stepfun_api_key: "unused-independent-key" },
+  }, { PATH: process.env.PATH, STEPFUN_API_KEY: "ignored-parent-key" }, { models: false });
+  assert.equal(launch.runtimeDirectory, await fs.realpath(root));
+  assert.equal(launch.environment.BILIBILI_COOKIES_FILE, cookieFile);
+  assert.equal(launch.environment.STEPFUN_API_KEY, undefined);
+  assert.equal(launch.environment.STEPFUN_BASE_URL, undefined);
 });
 
 test("the compiled Catalyst MCP initializes and exposes all eleven default tools", { timeout: 20_000 }, async () => {

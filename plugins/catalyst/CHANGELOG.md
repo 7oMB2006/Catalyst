@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.0-preview.2
+
+- 插件包内置 Catalyst runtime、原 WebUI 和锁定版本的 Playwright Core；市场安装不再要求源码 checkout。
+- 新增 DFSC Broker 与独立 Provider 的按能力混合路由；未分配或不可用的能力明确失败，不自动回退。
+- 新增 `local-ticket-v1` 托管 WebUI、独立设置同步和平台登录 Cookie 管理。
+- 会话与任务记录改写到 DFSC managed profile，插件包不包含 `.env`、Key、Cookie 或会话。
+- 改进 FFmpeg/yt-dlp 检测、启动环境隔离和 Custom 混合路由校验。
+- 增加可复现的 WebUI 构建与市场暂存脚本；要求 DFSC 1.0.x 的托管 WebUI 与独立设置接口。
+
 ## 0.1.0-preview.1
 
 - 新增 DFSC 标准插件资源：MCP 启动器、独立配置、技能与 `/catalyst` 命令。

@@ -3,6 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createPartFromUri, FileState, GoogleGenAI, PartMediaResolutionLevel } from "@google/genai";
 import { promises as fs } from "node:fs";
 import { createRequire } from "node:module";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -18,11 +19,18 @@ import {
 } from "./provider-config.js";
 import { runProcess } from "./process.js";
 import { redactCredentialPatterns } from "./redaction.js";
+import { assertDfscCapabilities, directModel, invokeDfscModel, modelMessage, readDfscMedia, type ModelCapability } from "./dfsc-model-routing.js";
 
 export type { VideoProvider } from "./provider-config.js";
 
 const require = createRequire(import.meta.url);
-const ffmpegStatic = require("ffmpeg-static") as string | null;
+const ffmpegStatic = (() => {
+  try { return require("ffmpeg-static") as string | null; }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "MODULE_NOT_FOUND") throw error;
+    return null;
+  }
+})();
 const PROCESSING_TIMEOUT_MS = 5 * 60 * 1000;
 const SUPPORTED_VIDEO_EXTENSIONS = new Set([".mp4", ".mov", ".avi", ".mkv", ".webm", ".mpeg", ".mpg"]);
 const SUPPORTED_MEDIA_EXTENSIONS = new Set([...SUPPORTED_VIDEO_EXTENSIONS, ".m4a", ".mp3", ".wav", ".aac", ".ogg"]);
@@ -73,8 +81,8 @@ function selectedProvider(): VideoProvider {
   return normalizeVideoProvider(providerEnvironment().CODEX_VIDEO_PROVIDER);
 }
 
-export function getConfiguredVideoProvider(): VideoProvider {
-  return selectedProvider();
+export function getConfiguredVideoProvider(capability: ModelCapability = "model.video"): VideoProvider | "dfsc-broker" {
+  return directModel(capability) ? selectedProvider() : "dfsc-broker";
 }
 
 function mediaMimeType(mediaPath: string): string {
@@ -134,12 +142,8 @@ async function waitForFile(ai: GoogleGenAI, name: string, context?: ExecutionCon
   throw new Error("Timed out while Gemini processed the video.");
 }
 
-export function getFfmpegPath(): string {
-  const executable = providerEnvironment().FFMPEG_PATH ?? ffmpegStatic;
-  if (!executable) {
-    throw new Error("ffmpeg-static did not provide an executable. Set FFMPEG_PATH to a working ffmpeg executable.");
-  }
-  return executable;
+export function getFfmpegPath(environment = providerEnvironment()): string {
+  return environment.FFMPEG_PATH?.trim() || (ffmpegStatic && existsSync(ffmpegStatic) ? ffmpegStatic : "ffmpeg");
 }
 
 async function createWindow(videoPath: string, startSeconds: number, endSeconds: number, includeAudio: boolean, context?: ExecutionContext): Promise<{ directory: string; clipPath: string }> {
@@ -262,6 +266,13 @@ async function analyzeImagesWithProviderInner(paths: string[], prompt: string, o
     images.push(input);
   }
   const effective = { ...options, context };
+  if (!directModel("model.image")) {
+    const image = images[0];
+    if (images.length !== 1 || !["image/jpeg", "image/png", "image/webp"].includes(image.mimeType))
+      throw Object.assign(new Error("DFSC image requests require one JPEG, PNG or WebP image."), { code: "INVALID_MEDIA" });
+    const content = options.responseJsonSchema ? `${prompt}\n\nReturn only JSON matching: ${JSON.stringify(options.responseJsonSchema)}` : prompt;
+    return invokeDfscModel("model.image", { messages: modelMessage(content), image }, context);
+  }
   const provider = selectedProvider();
   if (provider === "stepfun" || provider === "custom") {
     const analyze = provider === "stepfun" ? analyzeContentWithStepfun : analyzeContentWithCustom;
@@ -289,9 +300,21 @@ export async function analyzeImagesWithProvider(paths: string[], prompt: string,
   return runWithProviderSnapshot(() => analyzeImagesWithProviderInner(paths, prompt, options));
 }
 
-async function analyzeMediaWithProviderInner(mediaPath: string, prompt: string, mediaDetail: MediaDetail = "default", options: ProviderOptions = {}): Promise<string> {
+async function analyzeMediaWithProviderInner(mediaPath: string, prompt: string, mediaDetail: MediaDetail = "default", options: ProviderOptions = {}, routeAudio = true): Promise<string> {
   remaining(options.context);
   await assertReadableMedia(mediaPath);
+  const mimeType = mediaMimeType(mediaPath);
+  if (routeAudio && mimeType.startsWith("audio/") && (!directModel("model.asr") || !directModel("model.text"))) {
+    await assertDfscCapabilities(["model.asr", "model.text"], options.context);
+    const transcript = await transcribeAudioWithProviderInner(mediaPath, options);
+    return analyzeTextWithProviderInner(`${prompt}\n\nASR TRANSCRIPT (language evidence):\n${transcript}`, options);
+  }
+  if (!mimeType.startsWith("audio/") && !directModel("model.video")) {
+    if (mimeType !== "video/mp4" && mimeType !== "video/webm")
+      throw Object.assign(new Error("DFSC video analysis requires MP4 or WebM."), { code: "INVALID_MEDIA" });
+    const video = await readDfscMedia(mediaPath, mimeType, 22 * 1024 * 1024, options.context);
+    return invokeDfscModel("model.video", { messages: modelMessage(`${mediaDetailInstruction(mediaDetail)}\n\n${prompt}`), video }, options.context);
+  }
   const provider = selectedProvider();
   if (provider === "stepfun") return analyzeMediaWithStepfun(mediaPath, prompt, mediaDetail, options);
   if (provider === "custom") return analyzeMediaWithCustom(mediaPath, prompt, mediaDetail, options);
@@ -536,10 +559,17 @@ async function analyzeTextWithCustom(prompt: string, options: ProviderOptions = 
 export { transcribeAudioWithStepfun };
 
 async function transcribeAudioWithProviderInner(audioPath: string, options: ProviderOptions = {}): Promise<string> {
+  if (!directModel("model.asr")) {
+    const converted = mediaMimeType(audioPath) === "audio/wav" ? undefined : await createAudioTrack(audioPath, options.context);
+    try {
+      const audio = await readDfscMedia(converted?.audioPath ?? audioPath, "audio/wav", 16 * 1024 * 1024, options.context);
+      return await invokeDfscModel("model.asr", { audio }, options.context);
+    } finally { if (converted) await removeTemporaryWindow(converted.directory); }
+  }
   const provider = selectedProvider();
   if (provider === "stepfun") return transcribeAudioWithStepfun(audioPath, mediaMimeType(audioPath), options);
   if (provider === "custom") return transcribeAudioWithCustom(audioPath, mediaMimeType(audioPath), options);
-  return analyzeMediaWithProvider(audioPath, "Transcribe only the supplied audio verbatim. Do not summarize or invent timestamps. The source is audio-only." + (options.language ? ` Language: ${options.language}.` : ""), "default", options);
+  return analyzeMediaWithProviderInner(audioPath, "Transcribe only the supplied audio verbatim. Do not summarize or invent timestamps. The source is audio-only." + (options.language ? ` Language: ${options.language}.` : ""), "default", options, false);
 }
 
 export async function transcribeAudioWithProvider(audioPath: string, options: ProviderOptions = {}): Promise<string> {
@@ -547,8 +577,9 @@ export async function transcribeAudioWithProvider(audioPath: string, options: Pr
 }
 
 async function analyzeTextWithProviderInner(prompt: string, options: ProviderOptions = {}): Promise<string> {
-  const provider = selectedProvider();
   remaining(options.context);
+  if (!directModel("model.text")) return invokeDfscModel("model.text", { messages: modelMessage(prompt) }, options.context);
+  const provider = selectedProvider();
   if (provider === "stepfun") return analyzeTextWithStepfun(prompt, options);
   if (provider === "custom") return analyzeTextWithCustom(prompt, options);
 

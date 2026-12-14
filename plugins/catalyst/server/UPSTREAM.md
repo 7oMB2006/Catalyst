@@ -1,4 +1,15 @@
-# Vendored DFSC Configuration Reader
+# Vendored DFSC Components
+
+## Host Client
+
+`host-client/client.mjs`, `host-client/protocol.mjs` and `host-client/LICENSE` are
+copied from the DFSC StepAudio 0.4.2 community resource at
+`plugins/dfsc-stepaudio/src/lib/host-client/` in
+`7oMB2006/dfsc-community-plugins`. That protocol revision adds `model.image`,
+per-capability independent routing and `independentTools`; older BVR host-client
+copies do not satisfy Catalyst's `dfsc.host.json`.
+
+## Configuration Reader
 
 `configuration.mjs` is an unmodified copy of the public `json-file-v1` reader from
 `examples/plugins/config-starter/plugins/dfsc-config-example/server/configuration.mjs`

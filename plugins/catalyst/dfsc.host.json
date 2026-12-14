@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "hostApiVersion": 1,
+  "consumer": { "kind": "mcp-stdio", "server": "research" },
+  "capabilities": ["model.text", "model.image", "model.video", "model.asr"],
+  "independentCapabilities": ["model.text", "model.image", "model.video", "model.asr"],
+  "independentTools": true
+}

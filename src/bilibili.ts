@@ -80,7 +80,7 @@ interface EvidenceProvenance {
   mode: ResearchMode;
   analysis: "complete" | "unavailable";
   metadata: "bilibili_api";
-  language: "bilibili_caption" | "stepfun_asr" | "gemini_audio" | "custom_asr" | "none";
+  language: "bilibili_caption" | "stepfun_asr" | "gemini_audio" | "custom_asr" | "dfsc_broker_asr" | "none";
   visual: "silent_video" | "windowed_silent_video" | "original_video" | "windowed_original_video" | "none";
   community: "top_sampled_root_comments" | "disabled" | "unavailable";
   community_status: ContextStatus;
@@ -647,7 +647,7 @@ async function researchBilibiliVideoInner(request: BilibiliResearchRequest, exte
           const audio = await createAudioTrack(sourceWindow?.clipPath ?? downloaded.path, execution);
           try {
             return finish(await analyzeMediaWithProvider(audio.audioPath, languagePrompt(context, request.question, "No Bilibili captions were available. Transcribe the supplied audio."), request.mediaDetail, { context: execution }), {
-              language: getConfiguredVideoProvider() === "gemini" ? "gemini_audio" : getConfiguredVideoProvider() === "custom" ? "custom_asr" : "stepfun_asr",
+              language: ({ "dfsc-broker": "dfsc_broker_asr", gemini: "gemini_audio", custom: "custom_asr", stepfun: "stepfun_asr" } as const)[getConfiguredVideoProvider("model.asr")],
               timestamps: "none",
               source_quality: serializeSourceQuality(sourceQuality, downloaded.quality),
             });

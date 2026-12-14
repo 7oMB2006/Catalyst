@@ -6,18 +6,29 @@
   "categories": ["research", "audio-video"],
   "keywords": ["视频研究", "字幕", "语音转写", "长视频", "小红书"],
   "documentation": { "readme": "docs/DFSC.md", "changelog": "CHANGELOG.md" },
+  "webui": {
+    "port": 8878,
+    "guide": "docs/WEBUI.md",
+    "auth": "local-ticket-v1",
+    "managedEntry": "dist/catalyst-webui.mjs",
+    "settingsFields": [
+      "provider", "stepfun_base_url", "stepfun_video_model", "stepfun_asr_model", "stepfun_api_key",
+      "gemini_video_model", "gemini_api_key", "custom_base_url", "custom_video_model", "custom_asr_model",
+      "custom_api_key", "bilibili_cookies_file", "xiaohongshu_cookies_file"
+    ]
+  },
   "locales": {
     "zh": {
-      "description": "跨平台视频与图文研究 MCP，支持 B 站、YouTube、小红书、长视频断点续跑与证据定位。需另装 Catalyst 运行时。",
+      "description": "跨平台视频与图文研究 MCP，支持 B 站、YouTube、小红书、长视频断点续跑与证据定位。",
       "documentation": { "readme": "docs/DFSC.md" }
     },
     "en": {
-      "description": "Cross-platform video and image-note research MCP with explicit evidence, source-time precision and resumable long-video checkpoints. Requires a separate Catalyst runtime.",
+      "description": "Cross-platform video and image-note research MCP with explicit evidence, source-time precision and resumable long-video checkpoints.",
       "documentation": { "readme": "docs/DFSC.en.md" }
     }
   },
   "requirements": {
-    "dfsc": "^1.0.0",
+    "dfsc": ">=1.0.0 <1.1.0",
     "external": [
       {
         "name": "Node.js 24+",
@@ -26,14 +37,8 @@
         "optional": false
       },
       {
-        "name": "Catalyst 运行时与依赖",
-        "description": "另行准备 Catalyst 源码 checkout，完成 npm ci 与 npm run build，并在插件设置中登记绝对路径。市场安装不会克隆、更新或构建 Catalyst。",
-        "url": "https://github.com/7oMB2006/Catalyst#installation",
-        "optional": false
-      },
-      {
         "name": "yt-dlp 与 FFmpeg",
-        "description": "媒体读取需要可用的 yt-dlp 与 FFmpeg；可来自 Catalyst 依赖或显式配置的本机可执行文件。YouTube 还需要 yt-dlp 的 EJS 运行时。",
+        "description": "媒体读取需要 PATH 中或显式配置的 yt-dlp 与 FFmpeg；打开 WebUI 不需要。YouTube 还需要 yt-dlp 的 EJS 运行时。",
         "url": "https://github.com/7oMB2006/Catalyst#installation",
         "optional": false
       },

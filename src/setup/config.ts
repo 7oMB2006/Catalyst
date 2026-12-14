@@ -19,6 +19,20 @@ export class SetupError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
+export interface SetupConfiguration {
+  read(): Promise<{ revision: string; values: Record<string, string>; configured: Record<string, boolean>; overrides: string[] }>;
+  environment(): Promise<NodeJS.ProcessEnv>;
+  save(revision: unknown, values: unknown): Promise<string>;
+}
+
+export function envConfiguration(file: string, env: NodeJS.ProcessEnv): SetupConfiguration {
+  return {
+    read: () => configState(file, env),
+    environment: () => configEnvironment(file, env),
+    save: (revision, values) => saveConfig(file, revision, values),
+  };
+}
+
 async function readConfig(file: string) {
   let source: string;
   try {

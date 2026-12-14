@@ -174,7 +174,9 @@ export async function researchLongVideo(request: LongVideoRequest, overrides: Pa
     const windows = planOverview(start, end, request.segmentSeconds ?? 600, request.maxSegments ?? 12);
     result.plan = { strategy: "segmented_overview_then_detail", requested_window: { start_seconds: start, end_seconds: end }, segment_seconds: request.segmentSeconds ?? 600, overview_windows: windows, max_detail_windows: request.maxDetailWindows ?? 2, detail_window_seconds: request.detailWindowSeconds ?? 120, max_download_bytes: (request.maxDownloadMB ?? 512) * 1024 * 1024, window_timeout_seconds: request.windowTimeoutSeconds ?? 180 };
     result.coverage.unreviewed = [{ start_seconds: start, end_seconds: end }];
-    result.processing.provider = getConfiguredVideoProvider(); result.processing.model = configuredVideoModel();
+    const primaryCapability = request.mode === "language" ? "model.text" : "model.video";
+    result.processing.provider = getConfiguredVideoProvider(primaryCapability);
+    if (result.processing.provider !== "dfsc-broker") result.processing.model = configuredVideoModel();
     result.segments = windows.map((window, index) => ({ id: `overview:${index + 1}`, phase: "overview", window, status: "pending", basis: request.mode === "language" ? "audio" : request.mode === "vision" ? "video" : "audio_video", evidence_ids: [], analysis: null }));
     if (continuation.previous) {
       validateContinuation(continuation.previous, request, { ...source, video: { ...source.video, canonicalUrl: publicUrl(source.video.canonicalUrl) } }, result.plan);

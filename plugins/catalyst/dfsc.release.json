@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "runtimeDependencies": [
+    {
+      "path": "runtime/node_modules",
+      "reason": "Playwright Core's pinned driver and support assets, used for local platform sign-in. Native media tools and browsers are not installed by the plugin."
+    }
+  ]
+}

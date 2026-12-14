@@ -71,7 +71,7 @@ async function researchMaterials(purpose: "compare" | "answer", request: Compari
       `Question: ${input.question}`, `Language: ${input.language ?? "match the question"}`, "MATERIALS:", JSON.stringify(result.materials), "EVIDENCE METADATA:", JSON.stringify(result.evidence.map(({content: _content, ...metadata}) => metadata)), "QUOTE CATALOG:", JSON.stringify(catalog),
     ].join("\n\n");
     if (prompt.length > 200_000) fail("MATERIAL_BUDGET_EXCEEDED", "The evidence exceeds the 200,000-character comparison context budget; narrow supplied coverage.");
-    result.processing.provider = getConfiguredVideoProvider();
+    result.processing.provider = getConfiguredVideoProvider("model.text");
     const raw = await bounded(() => { result.processing.model_calls++; return (overrides.analyzeText ?? ((p, c, l) => analyzeTextWithProvider(p, { context: c, language: l })))(prompt, context, input.language); }, context);
     if (raw.length > 120_000) fail("INVALID_COMPARISON", "Provider output exceeds the comparison response budget.");
     let generated: unknown;

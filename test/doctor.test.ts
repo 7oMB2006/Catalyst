@@ -76,6 +76,19 @@ test("doctor reports incomplete custom provider settings before any provider req
   assert.match(report.checks.find((check) => check.id === "provider")?.message ?? "", /CUSTOM_ASR_MODEL/);
 });
 
+test("doctor accepts one independent Custom model in a DFSC mixed route", async () => {
+  const report = await doctor({
+    nodeVersion: "24.0.0",
+    env: {
+      CODEX_VIDEO_PROVIDER: "custom", CATALYST_DFSC_PLUGIN: "1", CUSTOM_BASE_URL: "http://127.0.0.1:1234/v1",
+      CUSTOM_VIDEO_MODEL: "fixture-reader", FFMPEG_PATH: "/fixtures/ffmpeg", YTDLP_PATH: "/fixtures/yt-dlp",
+    },
+    run: healthyProbe,
+  });
+  assert.equal(report.ok, true);
+  assert.equal(report.checks.find((check) => check.id === "provider")?.code, "PROVIDER_CONFIGURED");
+});
+
 test("local version probes have a deadline and do not expose child stderr", async () => {
   const success = await probeVersion(process.execPath, ["-e", "console.log('fixture-version')"]);
   assert.deepEqual(success, { ok: true, stdout: "fixture-version" });

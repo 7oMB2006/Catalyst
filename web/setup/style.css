@@ -41,6 +41,7 @@ h1 { font-size: clamp(36px, 4vw, 52px); font-weight: 680; line-height: 1.2; lett
   object-fit: cover; mask-image: linear-gradient(to right, transparent, #000 20%);
 }
 .workspace { display: grid; grid-template-columns: minmax(0, 1.64fr) minmax(0, 1fr); gap: 22px; align-items: start; margin-top: 22px; }
+.workspace[data-mode="dfsc"] { grid-template-columns: minmax(0, 1fr); }
 .panel { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 13px; padding: 25px 27px; }
 .panel-title { margin-bottom: 20px; }
 h2 { font-size: 21px; line-height: 1.4; letter-spacing: -.035em; font-weight: 660; }

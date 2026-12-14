@@ -1,6 +1,7 @@
 "use strict";
 
-const token = document.querySelector('meta[name="catalyst-setup"]').content;
+const dfsc = document.querySelector('meta[name="catalyst-mode"]').content === "dfsc";
+let token = document.querySelector('meta[name="catalyst-setup"]').content;
 const form = document.querySelector("#settings");
 const editor = document.querySelector("#editor");
 const settingsStatus = document.querySelector("#settings-status");
@@ -24,6 +25,23 @@ const show = (target, message, state = "") => {
   if (target.dataset.state !== state) target.dataset.state = state;
 };
 let current;
+let loading = false;
+const restartMessage = dfsc ? "已保存。请在 DFSC 重启当前会话以应用设置。" : "已保存。请点击「重载 Catalyst」应用。";
+
+async function connectDfsc() {
+  if (!dfsc) return;
+  const ticket = new URLSearchParams(location.hash.slice(1)).get("dfsc-ticket");
+  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+  if (ticket) {
+    sessionStorage.removeItem("catalyst-dfsc-session");
+    const response = await fetch("/.well-known/dfsc-webui/redeem", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ticket }),
+    });
+    if (response.ok) sessionStorage.setItem("catalyst-dfsc-session", (await response.json()).session);
+  }
+  token = sessionStorage.getItem("catalyst-dfsc-session") || "";
+  if (!token) throw new Error("请从 DFSC 的 Catalyst 插件详情重新打开 WebUI。");
+}
 
 const STEPFUN_BASE_PRESETS = [
   { id: "api", label: "API 直调", url: "https://api.stepfun.com/v1", note: "开放平台默认地址", videoModel: "step-5", asrModel: "stepaudio-2.5-asr" },
@@ -95,6 +113,7 @@ async function api(route, body) {
   }
   const response = await fetch("/api/" + route, options);
   const result = await response.json();
+  if (dfsc && response.status === 403) throw new Error("请从 DFSC 的 Catalyst 插件详情重新打开 WebUI。");
   if (!response.ok) throw new Error(result.error);
   return result;
 }
@@ -197,7 +216,7 @@ function fill(data) {
     document.querySelector("#host-timeouts").textContent = `宿主启动超时 ${data.hostTimeouts.startupTimeoutSec} 秒 · 工具超时 ${data.hostTimeouts.toolTimeoutSec} 秒`;
   }
   renderPlatformAuth(data.platformAuth);
-  refreshHostStatuses();
+  if (!dfsc) refreshHostStatuses();
 }
 
 function renderHostStatus(host, status) {
@@ -228,7 +247,8 @@ async function refreshHostStatuses() {
 const authActive = status => status?.phase === "waiting" || status?.phase === "saving";
 const authMessages = {
   idle: "", waiting: "请在专用窗口完成登录，确认后自动保存到本机。", saving: "正在保存登录态…",
-  saved: "登录态已保存。请点击「重载 Catalyst」应用。", cancelled: "已取消，原有配置未更改。",
+  saved: dfsc ? "登录态已保存。请在 DFSC 重启当前会话以应用设置。" : "登录态已保存。请点击「重载 Catalyst」应用。",
+  cancelled: "已取消，原有配置未更改。",
   expired: "未能在 3 分钟内确认登录。请重试。", error: "登录或保存未完成。请检查浏览器、网络或本地配置后重试。",
 };
 
@@ -372,7 +392,7 @@ form.addEventListener("submit", async event => {
   try {
     fill(await api("config", { revision: current.revision, values }));
     checks.hidden = true;
-    show(settingsStatus, "已保存。点击「重载 Catalyst」后生效。", "ok");
+    show(settingsStatus, restartMessage, "ok");
   } catch (error) { show(settingsStatus, error.message, "error"); }
   finally { editor.disabled = false; }
 });
@@ -445,7 +465,7 @@ for (const card of authCards) {
       const data = await api("config", { revision: current.revision, values });
       syncAuthFields(data, card);
       current = data;
-      show(message, "已保存。请点击「重载 Catalyst」应用。", "ok");
+      show(message, restartMessage, "ok");
     } catch (error) { show(message, error.message, "error"); }
     finally { authPending.delete(card); renderPlatformAuth(current.platformAuth); }
   });
@@ -466,11 +486,48 @@ copy.addEventListener("click", async () => {
   }
 });
 
+if (dfsc) {
+  document.querySelector("#setup-title").textContent = "Catalyst 设置";
+  document.querySelector("#setup-summary").textContent = "DFSC 插件配置";
+  document.querySelector(".workspace").dataset.mode = "dfsc";
+  document.querySelector("#settings-heading").textContent = "独立模型连接";
+  document.querySelector("#model-source-description").textContent = "官方账户、模型来源和授权在 DFSC 的插件配置中管理。";
+  document.querySelector(".side").hidden = true;
+  document.querySelector("#reload").hidden = true;
+  const toolPaths = document.querySelector("#tool-paths");
+  toolPaths.hidden = true;
+  for (const field of toolPaths.querySelectorAll("input")) field.disabled = true;
+  for (const card of authCards) {
+    const select = authFields(card)[1];
+    select.disabled = true;
+    select.closest("label").hidden = true;
+    authForm(card).querySelector("p").textContent = "也可以指定已有 Cookie 文件。不要将 Cookie 正文粘贴到这里。";
+  }
+  window.addEventListener("hashchange", () => {
+    if (!location.hash) return;
+    void connectDfsc().then(() => {
+      if (!current) location.reload();
+    }).catch(error => show(settingsStatus, error.message, "error"));
+  });
+  window.addEventListener("focus", async () => {
+    if (!current || loading || editor.disabled || authActionPending || authPending.size
+      || Object.values(current.platformAuth ?? {}).some(authActive)
+      || Object.keys(changedValues()).length || authCards.some(card => Object.keys(changedValues(authForm(card))).length)) return;
+    loading = true;
+    const previous = current;
+    try {
+      const data = await api("config");
+      if (current === previous && data.revision !== previous.revision && !editor.disabled && !authActionPending && !authPending.size
+        && !Object.keys(changedValues()).length && !authCards.some(card => Object.keys(changedValues(authForm(card))).length)) fill(data);
+    } catch (error) { show(settingsStatus, error.message, "error"); }
+    finally { loading = false; }
+  });
+}
 drawTerrain();
 if (location.protocol === "file:") {
   show(settingsStatus, "在 Catalyst 目录运行 npm run setup，然后打开终端显示的本地地址。", "error");
 } else {
-  api("config").then(data => {
+  connectDfsc().then(() => api("config")).then(data => {
     fill(data);
     const endpoint = document.querySelector("#endpoint");
     endpoint.textContent = location.host;

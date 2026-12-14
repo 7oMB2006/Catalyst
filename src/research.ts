@@ -234,8 +234,8 @@ async function researchVideoInner(request: ResearchRequest, adapters?: PlatformA
     if (!Number.isFinite(duration) || duration <= 0) throw new ResearchError("INVALID_METADATA", "A finite positive source duration is required; live/unknown-duration media is not supported yet.");
     if (request.endSeconds !== undefined && request.endSeconds > duration) throw new ResearchError("INVALID_WINDOW", `end_seconds must be within the video duration (${duration} seconds).`);
     const captions = request.mode === "language" && resolved.captions.status === "available" ? captionEvidence(result, resolved, request) : [];
-    result.processing.provider = getConfiguredVideoProvider();
-    result.processing.model = configuredVideoModel();
+    result.processing.provider = getConfiguredVideoProvider(request.mode === "language" ? "model.text" : "model.video");
+    if (result.processing.provider !== "dfsc-broker") result.processing.model = configuredVideoModel();
     let raw: string;
     if (captions.length) {
       const size = captions.reduce((sum, item) => sum + (item.content?.length ?? 0), 0);

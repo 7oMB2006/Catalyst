@@ -2,26 +2,16 @@
 
 ## What this is
 
-Catalyst is a cross-platform source-research MCP. This DFSC package contains only the launcher, standard settings, skill and command. The Catalyst runtime is installed separately.
+Catalyst is a cross-platform source-research MCP. The `0.1.0-preview.2` release package bundles Catalyst and its original [WebUI](WEBUI.md).
 
-Resource version `0.1.0-preview.1` uses independent provider settings. It does not use the DFSC account broker and does not bundle a WebUI.
+The previous `0.1.0-preview.1` required a separate Catalyst checkout and did not declare Broker or WebUI support.
 
 ## Install
 
 1. Prepare Node.js 24+.
-2. Clone and build Catalyst separately:
-
-   ```sh
-   git clone https://github.com/7oMB2006/Catalyst.git
-   cd Catalyst
-   npm ci
-   npm run build
-   ```
-
-3. Install `catalyst` from the DFSC community marketplace.
-4. Set the absolute Catalyst checkout path in the plugin settings.
-5. Choose StepFun, Gemini or Custom and enter the model connection.
-6. Save and restart the relevant session when DFSC asks.
+2. Install the staged package. Start the WebUI from the plugin's WebUI tab; no source checkout or model key is required to open it.
+3. Assign text, image, video, and transcription sources in the DFSC plugin configuration. Use a DFSC account with explicit authorization, configure an independent provider, or leave a capability unassigned.
+4. Restart the current DFSC session after saving changes to apply them. Configure FFmpeg and yt-dlp for media workflows that require them. An optional compatible runtime override is available in the independent settings.
 
 The MCP service is `catalyst__research`. If it is absent, check Node.js, the runtime path, dependencies and the required session restart.
 
@@ -58,11 +48,9 @@ Long-video records default to `~/.catalyst/sessions`. They contain redacted resu
 
 ## Disable or uninstall
 
-Disable `catalyst__research` or uninstall the plugin in DFSC. The Catalyst runtime, cookies and session files are managed separately.
+Disable `catalyst__research` or uninstall the plugin in DFSC. Uninstall removes the bundled runtime; external runtimes and user-managed cookies and session files are separate.
 
 ## Not yet verified
 
-- Native DFSC plugin-center installation and a real MCP handshake on the market candidate.
 - Real platforms, real models, billing and long-running behavior.
-- DFSC broker quota is not declared by this resource.
-- The Catalyst local setup page is not a DFSC plugin WebUI.
+- The standalone `npm run setup` page uses Catalyst's own `.env`, not DFSC settings.

@@ -1,8 +1,10 @@
 # Catalyst for DFSC
 
-Catalyst 的 DFSC 标准插件资源，版本 `0.1.0-preview.1`。本包提供 MCP 启动声明、研究技能、`/catalyst` 命令和声明式独立配置；**不包含 Catalyst 的本地 Web 设置页**。
+Catalyst 的 DFSC 插件候选版 `0.1.0-preview.2`。暂存包内含 Catalyst 本体、原 WebUI、研究技能和 `/catalyst`。
 
-Catalyst 本体与依赖需要另行准备。市场安装不会克隆仓库、运行 `npm install`、下载 FFmpeg/yt-dlp 或授予模型账户权限。
+右栏原 WebUI 需要同时支持托管 `webui`、`local-ticket-v1` 和 `independent-settings-v1` 的 DFSC 1.0.x 构建；仅支持离线 `frontends` 的宿主不满足该要求。`0.1.0-preview.2` 是社区市场候选版，已安装的 `0.1.0-preview.1` 用户需在市场刷新后显式更新。
+
+市场安装不会克隆仓库、运行 `npm install`、下载 FFmpeg/yt-dlp 或授予模型账户权限。原始源码目录不是可安装发布包。
 
 ## 用户获得什么
 
@@ -12,43 +14,24 @@ Catalyst 本体与依赖需要另行准备。市场安装不会克隆仓库、�
 - `catalyst-research` 技能和 `/catalyst` 提示命令。
 - DFSC 插件中心内的独立 Provider 配置；Key 由宿主私密保存，不回显。
 
-## 准备 Catalyst 运行时
-
-1. 安装 Node.js 24 或更新版本，并确保 `node` 在 DFSC 调用的 PATH 中。
-2. 单独取得 Catalyst 源码：
-
-   ```sh
-   git clone https://github.com/7oMB2006/Catalyst.git
-   cd Catalyst
-   npm ci
-   npm run build
-   npm test
-   ```
-
-3. 按 Catalyst 文档准备 yt-dlp、FFmpeg，以及所选 Provider 的 Key 和模型。
-4. 在 DFSC 插件配置中填写 Catalyst 仓库的**绝对路径**。
-
-插件启动器会检查运行时目录、`dist/index.js` 和必要依赖；不会替你安装或更新它们。
-
 ## 安装与配置
 
-1. 在 DFSC「设置 → 插件 → 市场来源」添加社区市场。
-2. 在「发现」中安装 `catalyst`。
-3. 打开插件配置，填写 Catalyst 运行时目录和独立模型连接。
-4. 保存配置，按 DFSC 提示重启需要使用 Catalyst 的会话。
-5. 用 `/mcp` 或宿主工具列表确认 `catalyst__research` 已连接。
+1. 安装 Node.js 24 或更新版本，并确保 `node` 在 DFSC 调用的 PATH 中。
+2. 在支持上述接口的隔离宿主中安装暂存包，再从插件详情启动并打开 WebUI；打开页面不需要模型 Key 或源码目录。
+3. 在 DFSC 插件配置中为文本、图片、视频、转写分别选择来源：官方账户、独立配置或未分配。
+4. 保存更改后，在 DFSC 重启当前会话以应用设置。只在需要媒体采集或转码时准备 yt-dlp、FFmpeg。
 
-MCP 服务标识为 `catalyst__research`。保存配置、启用服务和 Full Access 都不是模型付费授权；实际调用仍使用你填写的独立 Provider 账户。
+MCP 服务标识为 `catalyst__research`。官方账户需要单独授权，各能力不会自动切换来源。需要在 DFSC 和其他 Harness 共用本机 Catalyst 时，可在 DFSC 配置中填写同版已构建的目录；留空使用包内运行时。共用运行时目录不等于共用账户或配置。
 
 ## 配置边界
 
 - StepFun：填写官方 API 或 Step Plan 地址、Key、读取模型和 ASR 模型。
 - Gemini：填写 Key 和支持所需输入类型的模型。
 - Custom：填写 OpenAI 兼容 Base URL、读取模型和 ASR 模型；Key 可选。
-- 外部 yt-dlp、Python 和 FFmpeg 路径均为可选项；留空使用 Catalyst 依赖或 PATH。
+- 外部 yt-dlp、Python 和 FFmpeg 路径均为可选项；留空时使用 PATH 上的工具或运行时可用的依赖。发布包不包含这些外部工具。
 - 平台 Cookie 文件仅在需要时填写，不绕过付费、私密或其他访问权限。
 
-当前 DFSC 资源**没有声明 `dfsc.host.json`**，因此不会使用 DFSC 登录账户的 Broker 额度，也不会自动回退到其他 Provider。后续宿主 WebUI 或 Broker 能力接入属于独立版本。
+兼容的 DFSC 宿主通过 Broker 提供官方账户和模型。原 WebUI 可以编辑独立 Provider 和平台设置，不读取官方账户凭据，也不会修改来源选择或授权。
 
 ## 数据、进程与费用
 
@@ -56,11 +39,11 @@ Catalyst 会访问所请求的平台，使用本地文件，并可能启动 Node
 
 长视频进度默认保存在 `~/.catalyst/sessions`，Cookie 文件由用户显式配置或通过 Catalyst 本地设置页授权保存。插件包本身不包含 `.env`、Key、Cookie、会话、日志或个人绝对路径。
 
-卸载 DFSC 插件只移除资源，不删除 Catalyst 本体、`~/.catalyst` 数据或用户私密文件。
+卸载 DFSC 插件会移除包内 Catalyst，不会删除外部 Catalyst 运行时、`~/.catalyst` 数据或用户自行配置的文件。
 
 ## 本地设置页
 
-Catalyst 仓库仍保留 `npm run setup` 本地 Web 设置页，用于 Provider、外部工具和平台登录管理。它是 Catalyst 独立工具，**不是 DFSC 插件 WebUI**，也不会被 DFSC 插件中心加载。
+DFSC 从插件的 WebUI 标签页启动并打开原页面。单独运行 `npm run setup` 时，页面仍使用 Catalyst 自己的 `.env`，不读写 DFSC 配置。
 
 ## 许可证
 
