@@ -17,6 +17,9 @@ restart it from the same tab; reopening a page does not start the service.
 
 The managed page reads the authenticated account model catalog through the
 frontend host SDK and can return a bounded setup summary to the bound Agent.
+Startup identity is validated against the active installation receipt; a stale
+or revoked settings binding no longer prevents the service from opening. If
+settings cannot be read, the page opens in read-only unconfigured mode.
 Only DFSC assigns model capabilities, chooses the official account and models,
 and asks for Broker authorization. Independent provider, tool paths and
 platform Cookie files remain editable in the DFSC plugin configuration; the

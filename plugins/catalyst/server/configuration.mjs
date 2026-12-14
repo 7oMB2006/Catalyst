@@ -68,6 +68,17 @@ export class ConfigurationReader {
     this.folder = basename(this.directory);
     if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/u.test(this.folder)) fail();
   }
+  async installation() {
+    const receipts = JSON.parse((await read(this.root, 'desktop-plugins/installations.json', 1024 * 1024)).toString('utf8'));
+    const { id } = JSON.parse((await read(this.directory, 'step.plugin.json', 512 * 1024)).toString('utf8'));
+    const matches = receipts.installations.filter(item => item.folder === this.folder && item.id === id && item.state === 'installed');
+    const receipt = matches[0];
+    if (receipts.version !== 1 || matches.length !== 1
+      || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(receipt.instance)
+      || receipt.fingerprint !== await fingerprint(this.directory)) fail();
+    const presentation = JSON.parse((await read(this.directory, 'dfsc.plugin.json')).toString('utf8'));
+    return { instance: receipt.instance, fingerprint: receipt.fingerprint, webui: presentation.webui };
+  }
   async current(expected, { optional = false } = {}) {
     try {
       const bindingPath = `desktop-plugins/bindings/${this.folder}.json`;

@@ -19,12 +19,19 @@ process.once("message", async init => {
     || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(init.instance)
     || !/^[a-f0-9]{64}$/u.test(init.fingerprint)) process.exit(1);
   try {
-    const reader = () => new ConfigurationReader(new URL("../", import.meta.url)).current(init, { optional: true });
-    const installed = await reader();
+    const configurationReader = new ConfigurationReader(new URL("../", import.meta.url));
+    const identity = await configurationReader.installation();
+    if (identity.instance !== init.instance || identity.fingerprint !== init.fingerprint
+      || identity.webui?.auth !== "local-ticket-v1" || identity.webui?.managedEntry !== "dist/catalyst-webui.mjs") process.exit(1);
+    const readSettings = async () => {
+      try { return await configurationReader.current(init, { optional: true }); }
+      catch { return { values: {}, secrets: {}, revision: "unconfigured" }; }
+    };
+    const installed = await readSettings();
     const { runtimeDirectory, entry } = await prepareRuntime(installed.values);
     const { startDfscSetup, dfscReaderConfiguration } = await import(pathToFileURL(join(runtimeDirectory, "dist", "setup", "dfsc.js")).href);
     const environment = async () => {
-      const current = await reader();
+      const current = await readSettings();
       if (current.values.runtime_directory !== installed.values.runtime_directory) throw new Error("Restart Catalyst WebUI.");
       const environment = configurationEnvironment(current, process.env, { models: false });
       const provider = current.values.provider || "stepfun";
@@ -38,7 +45,7 @@ process.once("message", async init => {
       return environment;
     };
     const configuration = init.settings === "independent-settings-v1"
-      ? undefined : dfscReaderConfiguration(reader, environment);
+      ? undefined : dfscReaderConfiguration(readSettings, environment);
     const { close: cleanup } = await startDfscSetup({
       port, profile, instance: init.instance, key: init.key, entry, environment, configuration,
     });

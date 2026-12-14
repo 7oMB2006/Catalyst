@@ -14,7 +14,7 @@ import { discoveryResultShape } from "./discovery-schema.js";
 
 /** Source acquisition and source-local reading. Conversation orchestration belongs to the host. */
 export function createCatalystServer(): McpServer {
-  const server = new McpServer({ name: "catalyst-video-research-mcp", version: "0.1.0-preview.2" }, {
+  const server = new McpServer({ name: "catalyst-video-research-mcp", version: "0.1.0-preview.4" }, {
     instructions: "Catalyst discovers and reads individual sources, returning original text, source locators, coverage and source-local analysis. The host manages conversation context, source selection, cross-source comparison and later questions. Retain returned evidence and reuse original text; get_research_session retrieves saved video evidence without source or provider calls. Resume only unfinished reading for the original session question. Read new sources or inspect selected visual windows when more evidence is needed; prior visual interpretations do not establish coverage for a new question.",
   });
 

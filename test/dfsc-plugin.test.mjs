@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { constants as fsConstants, promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import test, { before } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { checkDownloader, configurationEnvironment, prepareLaunch, SetupError } from "../plugins/catalyst/server/runtime.mjs";
 
@@ -45,12 +46,59 @@ async function filesBelow(directory) {
   return output;
 }
 
+async function packageFingerprint(directory) {
+  const digest = createHash("sha256");
+  async function visit(relative = "") {
+    const entries = (await fs.readdir(join(directory, relative), { withFileTypes: true }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const child = relative ? `${relative}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) await visit(child);
+      else {
+        const bytes = await fs.readFile(join(directory, child));
+        digest.update(JSON.stringify([child, bytes.length])).update(bytes);
+      }
+    }
+  }
+  await visit();
+  return digest.digest("hex");
+}
+
+test("installation identity survives a stale revoked settings binding", async t => {
+  const directory = await fs.mkdtemp(join(tmpdir(), "catalyst-installation-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const packageDirectory = join(directory, "plugins", "catalyst");
+  await fs.mkdir(join(packageDirectory, "runtime"), { recursive: true });
+  await fs.writeFile(join(packageDirectory, "step.plugin.json"), JSON.stringify({ id: "catalyst" }));
+  await fs.writeFile(join(packageDirectory, "dfsc.plugin.json"), JSON.stringify({
+    webui: { auth: "local-ticket-v1", managedEntry: "dist/catalyst-webui.mjs" },
+  }));
+  await fs.writeFile(join(packageDirectory, "runtime", "fixture.txt"), "fixture");
+  const fingerprint = await packageFingerprint(packageDirectory);
+  const instance = "b8d16e4f-8274-4b9d-a82f-d9c807881aec";
+  await fs.mkdir(join(directory, "desktop-plugins", "bindings"), { recursive: true });
+  await fs.writeFile(join(directory, "desktop-plugins", "installations.json"), JSON.stringify({
+    version: 1,
+    installations: [{ instance, folder: "catalyst", id: "catalyst", state: "installed", fingerprint }],
+  }));
+  await fs.writeFile(join(directory, "desktop-plugins", "bindings", "catalyst.json"), JSON.stringify({
+    version: 1, instance: "f32d19d4-d169-4c30-bce4-b0c78578d143", id: "catalyst", revoked: true,
+  }));
+  const { ConfigurationReader } = await import("../plugins/catalyst/server/configuration.mjs");
+  const reader = new ConfigurationReader(pathToFileURL(packageDirectory + "/"));
+  const identity = await reader.installation();
+  assert.equal(identity.instance, instance);
+  assert.equal(identity.fingerprint, fingerprint);
+  assert.equal(identity.webui.auth, "local-ticket-v1");
+  await assert.rejects(reader.current({ instance, fingerprint }, { optional: true }));
+});
+
 test("Catalyst DFSC resource manifests and package boundaries are valid", async () => {
   const manifest = JSON.parse(await fs.readFile(join(plugin, "step.plugin.json"), "utf8"));
   const presentation = JSON.parse(await fs.readFile(join(plugin, "dfsc.plugin.json"), "utf8"));
   const settings = JSON.parse(await fs.readFile(join(plugin, "dfsc.settings.json"), "utf8"));
   assert.equal(manifest.id, "catalyst");
-  assert.equal(manifest.version, "0.1.0-preview.2");
+  assert.equal(manifest.version, "0.1.0-preview.4");
   assert.equal(manifest.mcpServers.research.command, "node");
   assert.deepEqual(manifest.mcpServers.research.args, ["server/start.mjs"]);
   assert.equal(manifest.mcpServers.research.startup_timeout_sec, 120);
@@ -84,6 +132,8 @@ test("Catalyst DFSC resource manifests and package boundaries are valid", async 
   await fs.access(join(plugin, "runtime", "web", "setup", "dfsc-host.js"));
   const launcher = await fs.readFile(join(plugin, "server", "webui.mjs"), "utf8");
   assert.ok(launcher.includes("dfscReaderConfiguration"));
+  assert.ok(launcher.includes("configurationReader.installation()"));
+  assert.ok(launcher.includes("readSettings"));
   assert.ok(!launcher.includes("init.settings !== protocol"));
   const { parseHostDeclaration } = await import("../plugins/catalyst/server/host-client/protocol.mjs");
   assert.deepEqual(parseHostDeclaration(host, manifest).capabilities, host.capabilities);

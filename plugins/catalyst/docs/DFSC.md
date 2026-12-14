@@ -2,7 +2,7 @@
 
 ## 这是什么
 
-Catalyst 是跨平台来源研究 MCP。`0.1.0-preview.2` 发布包带 Catalyst 本体和[原 WebUI](WEBUI.md)，兼容的 DFSC 宿主可按能力选择官方账户或独立模型连接。
+Catalyst 是跨平台来源研究 MCP。`0.1.0-preview.4` 发布包带 Catalyst 本体和[原 WebUI](WEBUI.md)，兼容的 DFSC 宿主可按能力选择官方账户或独立模型连接。
 
 旧版 `0.1.0-preview.1` 需要外部 Catalyst，并且不声明 Broker 和 WebUI。
 

@@ -3,7 +3,7 @@
   "name": "Catalyst Video Research",
   "repository": "https://github.com/7oMB2006/Catalyst",
   "description": "Cross-platform video and image-note research with explicit evidence, source-time precision and resumable long-video checkpoints.",
-  "version": "0.1.0-preview.2",
+  "version": "0.1.0-preview.4",
   "icon": "icon.png",
   "skills": ["skills"],
   "commands": ["commands"],
