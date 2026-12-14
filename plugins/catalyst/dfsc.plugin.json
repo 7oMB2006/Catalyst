@@ -11,11 +11,10 @@
     "guide": "docs/WEBUI.md",
     "auth": "local-ticket-v1",
     "managedEntry": "dist/catalyst-webui.mjs",
-    "settingsFields": [
-      "provider", "stepfun_base_url", "stepfun_video_model", "stepfun_asr_model", "stepfun_api_key",
-      "gemini_video_model", "gemini_api_key", "custom_base_url", "custom_video_model", "custom_asr_model",
-      "custom_api_key", "bilibili_cookies_file", "xiaohongshu_cookies_file"
-    ]
+    "host": {
+      "version": 1,
+      "permissions": ["account.models", "agent.frontend", "agent.task"]
+    }
   },
   "locales": {
     "zh": {

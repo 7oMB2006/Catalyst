@@ -24,7 +24,7 @@ const object = (value: unknown): value is Record<string, unknown> => Boolean(val
 interface Snapshot { revision: string; values: Record<string, string>; hasSecret: Record<string, boolean> }
 type Request = (body?: unknown) => Promise<Snapshot>;
 
-export function dfscConfiguration(request: Request, environment: SetupConfiguration["environment"]): SetupConfiguration {
+export function dfscConfiguration(request: Request, environment: SetupConfiguration["environment"], options: { readOnly?: boolean } = {}): SetupConfiguration {
   let queue = Promise.resolve<unknown>(undefined);
   const run = (body?: unknown) => {
     const next = queue.then(() => request(body));
@@ -35,7 +35,7 @@ export function dfscConfiguration(request: Request, environment: SetupConfigurat
     async read() {
       const data = await run();
       return {
-        revision: data.revision, overrides: [],
+        revision: data.revision, overrides: [], readOnly: options.readOnly,
         values: {
           ...Object.fromEntries(Object.entries(fields).map(([name, id]) => [name, data.values[id] ?? ""])),
           BILIBILI_COOKIES_FROM_BROWSER: "", XIAOHONGSHU_COOKIES_FROM_BROWSER: "",
@@ -83,6 +83,21 @@ export function dfscConfiguration(request: Request, environment: SetupConfigurat
   };
 }
 
+export function dfscReaderConfiguration(
+  read: () => Promise<{ revision: string; values: Record<string, string>; secrets: Record<string, unknown> }>,
+  environment: SetupConfiguration["environment"],
+): SetupConfiguration {
+  return dfscConfiguration(async body => {
+    if (body !== undefined) throw new SetupError(409, "当前 DFSC 托管 WebUI 为只读。请在插件配置中修改独立模型、工具路径或平台 Cookie。");
+    const data = await read();
+    const hasSecret = Object.fromEntries(Object.values(keyFields).map(id => {
+      const secret = data.secrets[id];
+      return [id, Boolean(secret && typeof secret === "object" && (secret as { action?: string }).action !== "delete")];
+    }));
+    return { revision: data.revision, values: data.values, hasSecret };
+  }, environment, { readOnly: true });
+}
+
 function ipcSettings(): Request {
   let sequence = 0;
   return body => new Promise((resolve, reject) => {
@@ -118,6 +133,7 @@ function ipcSettings(): Request {
 export function startDfscSetup(options: {
   port: number; profile: string; instance: string; key: string; entry: string;
   environment: SetupConfiguration["environment"];
+  configuration?: SetupConfiguration;
 }) {
   const { port, profile, instance, key, entry, environment } = options;
   const assets = new URL("../../web/setup/", import.meta.url);
@@ -125,6 +141,6 @@ export function startDfscSetup(options: {
     envFile: "", node: process.execPath, entry, env: {}, assets,
     runHost: async () => { throw new SetupError(404, "Not found."); },
     dfsc: { port, profile, tickets: new DfscTickets(instance, port, key),
-      configuration: dfscConfiguration(ipcSettings(), environment) },
+      configuration: options.configuration ?? dfscConfiguration(ipcSettings(), environment) },
   });
 }

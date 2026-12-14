@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -8,3 +8,7 @@ const target = join(root, "plugins", "catalyst", "dist", "catalyst-webui.mjs");
 const content = await readFile(source);
 await mkdir(dirname(target), { recursive: true });
 await writeFile(target, content);
+const webSource = join(root, "web", "setup");
+const webTarget = join(root, "plugins", "catalyst", "runtime", "web", "setup");
+await rm(webTarget, { recursive: true, force: true });
+await cp(webSource, webTarget, { recursive: true });

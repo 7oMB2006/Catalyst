@@ -13,6 +13,8 @@ const LIMIT = 64 * 1024;
 const staticFiles = {
   "index.html": "text/html; charset=utf-8",
   "app.js": "text/javascript; charset=utf-8",
+  "dfsc-host.js": "text/javascript; charset=utf-8",
+  "dfsc-frontend.mjs": "text/javascript; charset=utf-8",
   "style.css": "text/css; charset=utf-8",
   "icons/gemini.png": "image/png",
   "icons/stepfun.png": "image/png",

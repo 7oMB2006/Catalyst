@@ -9,6 +9,15 @@ copied from the DFSC StepAudio 0.4.2 community resource at
 per-capability independent routing and `independentTools`; older BVR host-client
 copies do not satisfy Catalyst's `dfsc.host.json`.
 
+## Frontend SDK
+
+`runtime/web/setup/dfsc-frontend.mjs` is copied from
+`examples/plugins/frontend-sdk/dfsc-frontend.mjs` in
+`7oMB2006/desktop-for-step-code` at commit
+`8f7fed6a328f1b888a015bf3490bbd514ac9757d`. It is MIT licensed and only
+wraps the host-provided frontend bridge; it does not grant permissions or
+choose an account.
+
 ## Configuration Reader
 
 `configuration.mjs` is an unmodified copy of the public `json-file-v1` reader from

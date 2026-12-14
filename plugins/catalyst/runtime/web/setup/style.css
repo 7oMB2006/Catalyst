@@ -46,6 +46,14 @@ h1 { font-size: clamp(36px, 4vw, 52px); font-weight: 680; line-height: 1.2; lett
 .runtime-notice strong { font-size: 14px; }
 .runtime-notice p { margin-top: 4px; color: #45634b; font-size: 13px; line-height: 1.65; }
 .runtime-notice code { font: 12px var(--mono); overflow-wrap: anywhere; }
+.dfsc-host-panel { margin-top: 16px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); display: grid; gap: 12px; }
+.dfsc-host-heading, .dfsc-model-row, .dfsc-agent-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.dfsc-host-heading strong { font-size: 14px; }
+.dfsc-host-heading span { margin-left: auto; color: var(--muted); font-size: 12px; }
+.dfsc-model-row span { color: var(--muted); font-size: 12px; }
+.dfsc-model-row output { font: 12px/1.6 var(--mono); overflow-wrap: anywhere; }
+.dfsc-agent-request { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.dfsc-agent-actions output { flex-basis: 100%; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .panel { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 13px; padding: 25px 27px; }
 .panel-title { margin-bottom: 20px; }
 h2 { font-size: 21px; line-height: 1.4; letter-spacing: -.035em; font-weight: 660; }

@@ -638,6 +638,8 @@ var LIMIT = 64 * 1024;
 var staticFiles = {
   "index.html": "text/html; charset=utf-8",
   "app.js": "text/javascript; charset=utf-8",
+  "dfsc-host.js": "text/javascript; charset=utf-8",
+  "dfsc-frontend.mjs": "text/javascript; charset=utf-8",
   "style.css": "text/css; charset=utf-8",
   "icons/gemini.png": "image/png",
   "icons/stepfun.png": "image/png",
@@ -834,7 +836,7 @@ var keyFields = {
   CUSTOM_API_KEY: "custom_api_key"
 };
 var object = (value) => Boolean(value && typeof value === "object" && !Array.isArray(value));
-function dfscConfiguration(request, environment) {
+function dfscConfiguration(request, environment, options = {}) {
   let queue = Promise.resolve(void 0);
   const run = (body) => {
     const next = queue.then(() => request(body));
@@ -847,6 +849,7 @@ function dfscConfiguration(request, environment) {
       return {
         revision: data.revision,
         overrides: [],
+        readOnly: options.readOnly,
         values: {
           ...Object.fromEntries(Object.entries(fields2).map(([name, id]) => [name, data.values[id] ?? ""])),
           BILIBILI_COOKIES_FROM_BROWSER: "",
@@ -893,6 +896,17 @@ function dfscConfiguration(request, environment) {
       return (await run({ revision, values, secrets: secrets2 })).revision;
     }
   };
+}
+function dfscReaderConfiguration(read, environment) {
+  return dfscConfiguration(async (body) => {
+    if (body !== void 0) throw new SetupError(409, "\u5F53\u524D DFSC \u6258\u7BA1 WebUI \u4E3A\u53EA\u8BFB\u3002\u8BF7\u5728\u63D2\u4EF6\u914D\u7F6E\u4E2D\u4FEE\u6539\u72EC\u7ACB\u6A21\u578B\u3001\u5DE5\u5177\u8DEF\u5F84\u6216\u5E73\u53F0 Cookie\u3002");
+    const data = await read();
+    const hasSecret = Object.fromEntries(Object.values(keyFields).map((id) => {
+      const secret = data.secrets[id];
+      return [id, Boolean(secret && typeof secret === "object" && secret.action !== "delete")];
+    }));
+    return { revision: data.revision, values: data.values, hasSecret };
+  }, environment, { readOnly: true });
 }
 function ipcSettings() {
   let sequence = 0;
@@ -947,11 +961,12 @@ function startDfscSetup(options) {
       port,
       profile,
       tickets: new DfscTickets(instance, port, key),
-      configuration: dfscConfiguration(ipcSettings(), environment)
+      configuration: options.configuration ?? dfscConfiguration(ipcSettings(), environment)
     }
   });
 }
 export {
   dfscConfiguration,
+  dfscReaderConfiguration,
   startDfscSetup
 };

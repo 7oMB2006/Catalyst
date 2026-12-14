@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHmac, randomBytes } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import test from "node:test";
-import { dfscConfiguration } from "../src/setup/dfsc.js";
+import { dfscConfiguration, dfscReaderConfiguration } from "../src/setup/dfsc.js";
 import { DfscTickets } from "../src/setup/dfsc-ticket.js";
 
 test("DFSC entry verifies the parent proof and redeems each ticket once", () => {
@@ -42,4 +42,18 @@ test("DFSC setup writes only mapped fields and never reads back a key", async ()
     BILIBILI_COOKIES_FILE: "C:/fixture/cookies.txt", BILIBILI_COOKIES_FROM_BROWSER: "" });
   assert.deepEqual(write, { revision: "first", secrets: { stepfun_api_key: { action: "replace", value: "fixture" } },
     values: { stepfun_base_url: "https://example.test/v1", bilibili_cookies_file: "C:/fixture/cookies.txt" } });
+});
+
+test("current DFSC managed WebUI reads configuration without the obsolete settings IPC", async () => {
+  const configuration = dfscReaderConfiguration(async () => ({
+    revision: "current",
+    values: { provider: "stepfun", stepfun_video_model: "step-5" },
+    secrets: { stepfun_api_key: { action: "replace", value: "private-fixture" } },
+  }), async () => ({}));
+  const state = await configuration.read();
+  assert.equal(state.readOnly, true);
+  assert.equal(state.values.STEPFUN_VIDEO_MODEL, "step-5");
+  assert.equal(state.configured.STEPFUN_API_KEY, true);
+  assert.equal(state.values.STEPFUN_API_KEY, undefined);
+  await assert.rejects(configuration.save("current", { STEPFUN_VIDEO_MODEL: "step-5-preview" }), /只读/);
 });

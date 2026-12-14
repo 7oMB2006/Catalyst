@@ -84,8 +84,10 @@ test("local setup saves shared settings without revealing keys or overwriting ne
     }
     assert.ok(page.includes('id="runtime-notice"'));
     assert.match(page, /已内置 Catalyst runtime[\s\S]*runtime_directory/);
+    assert.ok(page.includes('src="./dfsc-host.js"'));
     const setupScript = await readFile(new URL("../web/setup/app.js", import.meta.url), "utf8");
     assert.ok(setupScript.includes('document.querySelector("#runtime-notice").hidden = false'));
+    assert.ok(setupScript.includes("current.readOnly"));
     for (const preset of ["API 直调", "Step Plan", "step-5-preview", "stepaudio-3-asr-max"]) {
       assert.ok(setupScript.includes(preset));
     }

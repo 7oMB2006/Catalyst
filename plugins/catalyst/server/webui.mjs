@@ -3,7 +3,6 @@ import { pathToFileURL } from "node:url";
 import { ConfigurationReader } from "../server/configuration.mjs";
 import { configurationEnvironment, prepareRuntime } from "../server/runtime.mjs";
 
-const protocol = "independent-settings-v1";
 const [mode, portFlag, portValue, profileFlag, profile, ...rest] = process.argv.slice(2);
 const port = Number(portValue);
 if (!process.send || mode !== "--dfsc-managed" || portFlag !== "--port" || profileFlag !== "--profile"
@@ -16,30 +15,32 @@ process.once("disconnect", () => {
 });
 
 process.once("message", async init => {
-  if (init?.type !== "dfsc-webui-init" || init.settings !== protocol
+  if (init?.type !== "dfsc-webui-init"
     || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(init.instance)
     || !/^[a-f0-9]{64}$/u.test(init.fingerprint)) process.exit(1);
   try {
     const reader = () => new ConfigurationReader(new URL("../", import.meta.url)).current(init, { optional: true });
     const installed = await reader();
     const { runtimeDirectory, entry } = await prepareRuntime(installed.values);
-    const { startDfscSetup } = await import(pathToFileURL(join(runtimeDirectory, "dist", "setup", "dfsc.js")).href);
+    const { startDfscSetup, dfscReaderConfiguration } = await import(pathToFileURL(join(runtimeDirectory, "dist", "setup", "dfsc.js")).href);
+    const environment = async () => {
+      const current = await reader();
+      if (current.values.runtime_directory !== installed.values.runtime_directory) throw new Error("Restart Catalyst WebUI.");
+      const environment = configurationEnvironment(current, process.env, { models: false });
+      const provider = current.values.provider || "stepfun";
+      const key = `${provider.toUpperCase()}_API_KEY`;
+      if (current.hasSecret[key] === true) environment[key] = "configured";
+      if (provider === "custom") {
+        environment.CUSTOM_BASE_URL = current.values.custom_base_url || "";
+        environment.CUSTOM_VIDEO_MODEL = current.values.custom_video_model || "";
+        environment.CUSTOM_ASR_MODEL = current.values.custom_asr_model || "";
+      }
+      return environment;
+    };
+    const configuration = init.settings === "independent-settings-v1"
+      ? undefined : dfscReaderConfiguration(reader, environment);
     const { close: cleanup } = await startDfscSetup({
-      port, profile, instance: init.instance, key: init.key, entry,
-      async environment() {
-        const current = await reader();
-        if (current.values.runtime_directory !== installed.values.runtime_directory) throw new Error("Restart Catalyst WebUI.");
-        const environment = configurationEnvironment(current, process.env, { models: false });
-        const provider = current.values.provider || "stepfun";
-        const key = `${provider.toUpperCase()}_API_KEY`;
-        if (current.hasSecret[key] === true) environment[key] = "configured";
-        if (provider === "custom") {
-          environment.CUSTOM_BASE_URL = current.values.custom_base_url || "";
-          environment.CUSTOM_VIDEO_MODEL = current.values.custom_video_model || "";
-          environment.CUSTOM_ASR_MODEL = current.values.custom_asr_model || "";
-        }
-        return environment;
-      },
+      port, profile, instance: init.instance, key: init.key, entry, environment, configuration,
     });
     close = cleanup;
     if (!process.connected) { await close(); process.exit(0); }

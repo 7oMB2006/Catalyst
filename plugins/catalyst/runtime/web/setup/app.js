@@ -294,11 +294,11 @@ function renderPlatformAuth(statuses) {
     const state = card.querySelector("[data-auth-state]");
     show(state, active ? (status.phase === "saving" ? "正在保存" : "等待登录") : status.source ? "已配置" : "未配置", active ? "warning" : status.source ? "ok" : "");
     const start = card.querySelector('[data-auth-action="start"]');
-    start.disabled = authActionPending || hasActive || overridden || authPending.has(card);
+    start.disabled = authActionPending || hasActive || overridden || authPending.has(card) || current.readOnly;
     const cancel = card.querySelector('[data-auth-action="cancel"]');
     cancel.hidden = status.phase !== "waiting";
     cancel.disabled = authActionPending;
-    authForm(card).querySelector("fieldset").disabled = active || authPending.has(card);
+    authForm(card).querySelector("fieldset").disabled = active || authPending.has(card) || current.readOnly;
     const fallback = overridden ? "启动环境指定了 Cookie 文件，需在宿主配置中更改。" : status.source === "file" ? "来源：本机 Cookie 文件。" : status.source === "browser" ? "来源：媒体下载时读取浏览器。" : "";
     const message = status.phase === "saved" && !status.source ? fallback : (authMessages[status.phase] || fallback);
     show(card.querySelector("[data-auth-message]"), message, ["expired", "error"].includes(status.phase) ? "error" : status.phase === "saved" ? "ok" : "");
@@ -533,8 +533,10 @@ if (location.protocol === "file:") {
     const endpoint = document.querySelector("#endpoint");
     endpoint.textContent = location.host;
     endpoint.hidden = false;
-    editor.disabled = false;
+    editor.disabled = Boolean(current.readOnly);
     for (const button of [...hostButtons, copy]) button.disabled = false;
-    show(settingsStatus, data.overrides.length ? "启动环境中的设置会覆盖文件中的同名设置。" : "");
+    show(settingsStatus, dfsc && data.readOnly
+      ? "当前 DFSC 托管 WebUI 为只读。独立模型、工具路径和平台登录请在 DFSC 插件配置或 npm run setup 中管理。"
+      : data.overrides.length ? "启动环境中的设置会覆盖文件中的同名设置。" : "");
   }).catch(error => show(settingsStatus, error.message, "error"));
 }

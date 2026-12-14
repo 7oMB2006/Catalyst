@@ -2,7 +2,7 @@
 
 Catalyst 的 DFSC 插件候选版 `0.1.0-preview.2`。暂存包内含 Catalyst 本体、原 WebUI、研究技能和 `/catalyst`。
 
-右栏原 WebUI 需要同时支持托管 `webui`、`local-ticket-v1` 和 `independent-settings-v1` 的 DFSC 1.0.x 构建；仅支持离线 `frontends` 的宿主不满足该要求。`0.1.0-preview.2` 是社区市场候选版，已安装的 `0.1.0-preview.1` 用户需在市场刷新后显式更新。
+右栏原 WebUI 需要 DFSC 1.0.x 支持托管 `webui`、`local-ticket-v1` 和 frontend host SDK；仅支持离线 `frontends` 的宿主不满足该要求。`0.1.0-preview.2` 是社区市场候选版，已安装的 `0.1.0-preview.1` 用户需在市场刷新后显式更新。
 
 市场安装不会克隆仓库、运行 `npm install`、下载 FFmpeg/yt-dlp 或授予模型账户权限。原始源码目录不是可安装发布包。
 
@@ -31,7 +31,7 @@ MCP 服务标识为 `catalyst__research`。官方账户需要单独授权，各�
 - 外部 yt-dlp、Python 和 FFmpeg 路径均为可选项；留空时使用 PATH 上的工具或运行时可用的依赖。发布包不包含这些外部工具。
 - 平台 Cookie 文件仅在需要时填写，不绕过付费、私密或其他访问权限。
 
-兼容的 DFSC 宿主通过 Broker 提供官方账户和模型。原 WebUI 可以编辑独立 Provider 和平台设置，不读取官方账户凭据，也不会修改来源选择或授权。
+兼容的 DFSC 宿主通过 Broker 提供官方账户和模型。托管 WebUI 会显示账户模型目录并提供 Agent 交接；独立 Provider、工具路径和平台 Cookie 仍在 DFSC 插件配置中管理，不读取官方账户凭据，也不会修改来源选择或授权。
 
 ## 数据、进程与费用
 

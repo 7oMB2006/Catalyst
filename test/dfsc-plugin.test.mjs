@@ -61,10 +61,9 @@ test("Catalyst DFSC resource manifests and package boundaries are valid", async 
   assert.equal(presentation.requirements.dfsc, ">=1.0.0 <1.1.0");
   assert.equal(settings.modelConnection, undefined);
   assert.deepEqual(settings.consumer, { kind: "json-file-v1", server: "research" });
-  const settingIds = settings.groups.flatMap(group => group.fields.map(field => field.id));
   assert.equal(presentation.webui.auth, "local-ticket-v1");
-  assert.ok(presentation.webui.settingsFields.every(field => settingIds.includes(field)));
-  assert.ok(!presentation.webui.settingsFields.includes("runtime_directory"));
+  assert.equal(presentation.webui.settingsFields, undefined);
+  assert.deepEqual(presentation.webui.host, { version: 1, permissions: ["account.models", "agent.frontend", "agent.task"] });
   await fs.access(join(plugin, presentation.webui.managedEntry));
   await fs.access(join(plugin, presentation.webui.guide));
   assert.equal(settings.groups.flatMap((group) => group.fields).some((field) => field.id === "runtime_directory" && field.required), false);
@@ -81,6 +80,11 @@ test("Catalyst DFSC resource manifests and package boundaries are valid", async 
   assert.deepEqual(await fs.readFile(join(plugin, presentation.webui.managedEntry)), await fs.readFile(join(plugin, "server", "webui.mjs")));
   await fs.access(join(plugin, "runtime", "dist", "index.js"));
   await fs.access(join(plugin, "runtime", "node_modules", "playwright-core", "package.json"));
+  await fs.access(join(plugin, "runtime", "web", "setup", "dfsc-frontend.mjs"));
+  await fs.access(join(plugin, "runtime", "web", "setup", "dfsc-host.js"));
+  const launcher = await fs.readFile(join(plugin, "server", "webui.mjs"), "utf8");
+  assert.ok(launcher.includes("dfscReaderConfiguration"));
+  assert.ok(!launcher.includes("init.settings !== protocol"));
   const { parseHostDeclaration } = await import("../plugins/catalyst/server/host-client/protocol.mjs");
   assert.deepEqual(parseHostDeclaration(host, manifest).capabilities, host.capabilities);
 
