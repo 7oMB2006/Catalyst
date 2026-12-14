@@ -1,4 +1,8 @@
 node_modules/
+!plugins/catalyst/runtime/node_modules/
+plugins/catalyst/runtime/node_modules/*
+!plugins/catalyst/runtime/node_modules/playwright-core/
+!plugins/catalyst/runtime/node_modules/playwright-core/**
 /dist/
 .env
 *.catalyst-reload.json*
