@@ -24,6 +24,10 @@
         <p id="setup-summary">管理平台登录、模型配置与 MCP 宿主连接。</p>
       </div>
     </header>
+    <aside id="runtime-notice" class="runtime-notice" hidden>
+      <strong>已内置 Catalyst runtime</strong>
+      <p>无需手动下载或选择本体，DFSC 会自动启动 MCP。只有需要复用本机同版本、已构建的 Catalyst 时，才在 DFSC 插件配置中填写 <code>runtime_directory</code>；否则留空即可。</p>
+    </aside>
     <noscript>请启用 JavaScript 使用本地设置页。</noscript>
     <div class="platform-grid">
       <section class="panel auth-card" data-auth-platform="bilibili" aria-labelledby="bilibili-auth-heading">

@@ -82,7 +82,10 @@ test("local setup saves shared settings without revealing keys or overwriting ne
     for (const id of ["stepfun-base-presets", "stepfun-video-presets", "stepfun-asr-presets"]) {
       assert.ok(page.includes(`data-preset-toggle="${id}"`));
     }
+    assert.ok(page.includes('id="runtime-notice"'));
+    assert.match(page, /已内置 Catalyst runtime[\s\S]*runtime_directory/);
     const setupScript = await readFile(new URL("../web/setup/app.js", import.meta.url), "utf8");
+    assert.ok(setupScript.includes('document.querySelector("#runtime-notice").hidden = false'));
     for (const preset of ["API 直调", "Step Plan", "step-5-preview", "stepaudio-3-asr-max"]) {
       assert.ok(setupScript.includes(preset));
     }

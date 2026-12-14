@@ -492,6 +492,7 @@ if (dfsc) {
   document.querySelector(".workspace").dataset.mode = "dfsc";
   document.querySelector("#settings-heading").textContent = "独立模型连接";
   document.querySelector("#model-source-description").textContent = "官方账户、模型来源和授权在 DFSC 的插件配置中管理。";
+  document.querySelector("#runtime-notice").hidden = false;
   document.querySelector(".side").hidden = true;
   document.querySelector("#reload").hidden = true;
   const toolPaths = document.querySelector("#tool-paths");

@@ -6,7 +6,7 @@
       "id": "runtime",
       "title": "Catalyst 运行时 / Catalyst Runtime",
       "fields": [
-        { "id": "runtime_directory", "label": "Catalyst 运行时覆盖 / Catalyst Runtime Override", "type": "path", "selection": "directory", "help": "留空使用插件内置运行时；也可指定同版已构建的本机 Catalyst。" }
+        { "id": "runtime_directory", "label": "Catalyst 运行时覆盖 / Catalyst Runtime Override", "type": "path", "selection": "directory", "help": "preview.2 已内置 runtime，无需下载或填写。仅在需要复用本机同版、已构建的 Catalyst 时填写此路径；否则留空即可。" }
       ]
     },
     {
