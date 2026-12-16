@@ -98,7 +98,10 @@ test("Catalyst DFSC resource manifests and package boundaries are valid", async 
   const presentation = JSON.parse(await fs.readFile(join(plugin, "dfsc.plugin.json"), "utf8"));
   const settings = JSON.parse(await fs.readFile(join(plugin, "dfsc.settings.json"), "utf8"));
   assert.equal(manifest.id, "catalyst");
-  assert.equal(manifest.version, "0.1.0-preview.4");
+  const author = JSON.parse(await fs.readFile(join(root, "package.json"), "utf8"));
+  const runtime = JSON.parse(await fs.readFile(join(plugin, "runtime", "package.json"), "utf8"));
+  assert.equal(manifest.version, author.version);
+  assert.equal(manifest.version, runtime.version);
   assert.equal(manifest.mcpServers.research.command, "node");
   assert.deepEqual(manifest.mcpServers.research.args, ["server/start.mjs"]);
   assert.equal(manifest.mcpServers.research.startup_timeout_sec, 120);
@@ -106,7 +109,7 @@ test("Catalyst DFSC resource manifests and package boundaries are valid", async 
   assert.equal(manifest.mcpServers.research.env.STEPFUN_API_KEY, "DFSC_INDEPENDENT_PLUGIN");
   assert.equal(presentation.schemaVersion, 1);
   assert.deepEqual(presentation.categories, ["research", "audio-video"]);
-  assert.equal(presentation.requirements.dfsc, ">=1.0.0 <1.1.0");
+  assert.equal(presentation.requirements.dfsc, undefined, "Do not claim a DFSC release range before the first compatible release is verified.");
   assert.equal(settings.modelConnection, undefined);
   assert.deepEqual(settings.consumer, { kind: "json-file-v1", server: "research" });
   assert.equal(presentation.webui.auth, "local-ticket-v1");

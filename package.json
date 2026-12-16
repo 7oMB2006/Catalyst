@@ -1,6 +1,6 @@
 {
   "name": "catalyst-video-research-mcp",
-  "version": "0.1.0-preview.4",
+  "version": "0.1.0-preview.5",
   "private": true,
   "type": "module",
   "description": "Cross-platform video research MCP with explicit evidence sources and time precision.",

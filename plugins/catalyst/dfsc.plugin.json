@@ -27,7 +27,6 @@
     }
   },
   "requirements": {
-    "dfsc": ">=1.0.0 <1.1.0",
     "external": [
       {
         "name": "Node.js 24+",

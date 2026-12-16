@@ -1,8 +1,8 @@
 # Catalyst for DFSC
 
-Catalyst 的 DFSC 插件候选版 `0.1.0-preview.4`。暂存包内含 Catalyst 本体、原 WebUI、研究技能和 `/catalyst`。
+Catalyst 的 DFSC 插件本地候选版 `0.1.0-preview.5`，尚未发布。暂存包内含 Catalyst 本体、原 WebUI、研究技能和 `/catalyst`。
 
-右栏原 WebUI 需要 DFSC 1.0.x 支持托管 `webui`、`local-ticket-v1` 和 frontend host SDK；仅支持离线 `frontends` 的宿主不满足该要求。`0.1.0-preview.4` 修复旧 binding 导致 WebUI 无法启动的问题，已安装 preview.3 的用户需在市场刷新后显式更新。
+右栏工作台需要 DFSC 托管 `webui`、`local-ticket-v1` 和前端 SDK。编辑设置和模型路由还需要包含 DFSC #320 的构建及 `catalyst-settings-v1` 协议；正式 `v1.0.5` 不含这项改动。候选保留 preview.4 在旧 binding 撤销时的启动修复。最低正式宿主版本待核验，旧版宿主不要以本候选替换现有可用版本。
 
 市场安装不会克隆仓库、运行 `npm install`、下载 FFmpeg/yt-dlp 或授予模型账户权限。原始源码目录不是可安装发布包。
 

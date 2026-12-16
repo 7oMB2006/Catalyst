@@ -5,10 +5,13 @@ JavaScript dependencies. Starting the WebUI does not require a source
 checkout, saved credentials, or a model provider. An optional local runtime
 override is available in the DFSC configuration.
 
-This preview requires a DFSC 1.0.x build with managed `webui`,
-`local-ticket-v1`, and the frontend host SDK. The offline `frontends` API
-does not launch the service or provide access to its host bridge. Older 1.0.x
-builds may still expose the MCP tools without the WebUI button.
+This candidate needs managed `webui`, `local-ticket-v1`, and the frontend
+host SDK. The offline `frontends` API cannot launch the service or provide
+its host bridge. Editing and Broker route selection require
+`catalyst-settings-v1` from DFSC PR #320. Older hosts with the managed
+frontend protocol but without that settings contract may open the read-only
+view; older builds without managed WebUI may expose MCP tools only. These
+are capability boundaries, not a blanket compatibility claim.
 
 Start the service from the plugin's WebUI tab, using 8878 or a free custom
 port, then choose Open WebUI. The original Catalyst settings page opens in
