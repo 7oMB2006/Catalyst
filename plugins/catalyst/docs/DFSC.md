@@ -2,14 +2,14 @@
 
 ## 这是什么
 
-Catalyst 是跨平台来源研究 MCP。`0.1.0-preview.5` 本地候选包带 Catalyst 本体和[原 WebUI](WEBUI.md)。完整的托管设置与路由编辑要求包含 DFSC #320 的构建；已发布的 `v1.0.5` 不含 #320，暂不声明最低正式宿主版本。
+Catalyst 是跨平台来源研究 MCP。`0.1.0-preview.5` 带 Catalyst 本体和[原 WebUI](WEBUI.md)。工作台内的完整托管设置与路由编辑需要 DFSC #320 的能力。正式 DFSC `v1.0.5` 无托管入口，继续在插件中心配置独立 MCP 和模型来源。
 
 旧版 `0.1.0-preview.1` 需要外部 Catalyst，并且不声明 Broker 和 WebUI。
 
 ## 安装
 
 1. 准备 Node.js 24+。
-2. 安装 `catalyst` 发布包。在 WebUI 页启动服务后点「打开 WebUI」，不需要先保存配置。
+2. 安装 `catalyst` 发布包。支持托管工作台的宿主可在 WebUI 页启动服务后点「打开 WebUI」，不需要先保存配置；没有入口时跳过此步。
 3. 在支持 Catalyst 设置协议的 DFSC 中，直接在 Catalyst 工作台分配文本、图片、视频和转写来源，并编辑独立 Provider、工具路径和 Cookie 文件设置。独立来源可使用 StepFun、Gemini 或 OpenAI 兼容服务。官方来源由 DFSC Broker 确认账户与模型，需要单独授权。
 4. 保存更改后，在 DFSC 重启当前会话以应用设置。需用外部工具时配置 yt-dlp 和 FFmpeg；需要复用已有 Catalyst 时，可在独立配置中指定同版运行时。
 

@@ -2,14 +2,14 @@
 
 ## What this is
 
-Catalyst is a cross-platform source-research MCP. The local `0.1.0-preview.5` candidate bundles Catalyst and its original [WebUI](WEBUI.md). Managed settings and route editing require a DFSC build containing PR #320. The published DFSC `v1.0.5` does not contain it; the minimum release version is pending.
+Catalyst is a cross-platform source-research MCP. `0.1.0-preview.5` bundles Catalyst and its original [WebUI](WEBUI.md). Full managed settings and route editing in the workbench require the capabilities in DFSC PR #320. Published DFSC `v1.0.5` has no managed WebUI; use the plugin center to configure independent MCP settings and model sources.
 
 The previous `0.1.0-preview.1` required a separate Catalyst checkout and did not declare Broker or WebUI support.
 
 ## Install
 
 1. Prepare Node.js 24+.
-2. Install the staged package. Start the WebUI from the plugin's WebUI tab; no source checkout or model key is required to open it.
+2. Install the staged package. On hosts with managed WebUI, start it from the plugin's WebUI tab; no source checkout or model key is required to open it.
 3. In a compatible DFSC host, use the Catalyst WebUI to assign text, image, video and transcription sources and to edit independent providers, tool paths and Cookie file paths. Use the DFSC Broker with explicit authorization, choose an independent source, or leave a capability unassigned.
 4. Restart the current DFSC session after saving changes to apply them. Configure FFmpeg and yt-dlp for media workflows that require them. An optional compatible runtime override is available in the independent settings.
 
