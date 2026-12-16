@@ -35,13 +35,28 @@ test("DFSC setup writes only mapped fields and never reads back a key", async ()
   assert.equal(state.configured.STEPFUN_API_KEY, true);
   assert.equal(state.values.STEPFUN_API_KEY, undefined);
   await assert.rejects(configuration.save("old", { STEPFUN_VIDEO_MODEL: "new" }), /更改/);
-  await assert.rejects(configuration.save("first", { FFMPEG_PATH: "new" }), /not editable/);
+  await assert.rejects(configuration.save("first", { UNRELATED_HOST_PATH: "new" }), /not editable/);
   await assert.rejects(configuration.save("first", { STEPFUN_BASE_URL: "https://example.test/v1" }), /Key/);
   assert.equal(write, undefined);
   await configuration.save("first", { STEPFUN_BASE_URL: "https://example.test/v1", STEPFUN_API_KEY: "fixture",
-    BILIBILI_COOKIES_FILE: "C:/fixture/cookies.txt", BILIBILI_COOKIES_FROM_BROWSER: "" });
+    BILIBILI_COOKIES_FILE: "C:/fixture/cookies.txt", BILIBILI_COOKIES_FROM_BROWSER: "",
+    FFMPEG_PATH: "C:/fixture/ffmpeg.exe", YOUTUBE_COOKIES_FILE: "C:/fixture/youtube.txt" });
   assert.deepEqual(write, { revision: "first", secrets: { stepfun_api_key: { action: "replace", value: "fixture" } },
-    values: { stepfun_base_url: "https://example.test/v1", bilibili_cookies_file: "C:/fixture/cookies.txt" } });
+    values: { stepfun_base_url: "https://example.test/v1", bilibili_cookies_file: "C:/fixture/cookies.txt",
+      ffmpeg_path: "C:/fixture/ffmpeg.exe", youtube_cookies_file: "C:/fixture/youtube.txt" } });
+});
+
+test("DFSC setup keeps source selection revisions separate from saved settings", async () => {
+  let write: unknown;
+  const configuration = dfscConfiguration(async body => {
+    if (body) write = body;
+    return { revision: "saved", values: {}, hasSecret: {}, routing: { revision: "selection" } };
+  }, async () => ({}));
+  const route = { models: { "model.text": "step-3.7-flash" }, independentCapabilities: [], accountRevision: "fixture" };
+  await assert.rejects(configuration.save("saved", {}, { ...route, selection: "old" }), /重新打开/);
+  assert.equal(write, undefined);
+  await configuration.save("saved", {}, { ...route, selection: "selection" });
+  assert.deepEqual(write, { revision: "saved", selection: "selection", values: {}, secrets: {}, routing: route });
 });
 
 test("current DFSC managed WebUI reads configuration without the obsolete settings IPC", async () => {

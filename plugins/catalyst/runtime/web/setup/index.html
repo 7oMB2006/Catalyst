@@ -86,6 +86,18 @@
           <h2 id="settings-heading">模型配置</h2>
           <p id="model-source-description">选择 Catalyst 读取视频、图文和音频时使用的模型服务。</p>
         </header>
+        <form id="routing-settings" hidden>
+          <fieldset id="routing-editor">
+            <legend>模型来源</legend>
+            <p id="routing-account" class="status"></p>
+            <div class="field-grid" id="routing-fields"></div>
+            <div class="actions">
+              <button type="submit" class="primary">保存模型来源</button>
+              <button type="button" id="routing-refresh">刷新模型来源</button>
+            </div>
+          </fieldset>
+          <p id="routing-status" class="status" role="status"></p>
+        </form>
         <form id="settings" autocomplete="off">
           <fieldset id="editor" disabled>
             <fieldset class="providers">
@@ -159,6 +171,8 @@
                 <label class="field">FFmpeg<input name="FFMPEG_PATH" spellcheck="false"></label>
                 <label class="field">yt-dlp<input name="YTDLP_PATH" spellcheck="false"></label>
                 <label class="field">Python（运行 yt-dlp）<input name="YTDLP_PYTHON" spellcheck="false"></label>
+                <label class="field" data-dfsc-only hidden>默认转写语言<input name="STEPFUN_ASR_LANGUAGE" spellcheck="false" disabled></label>
+                <label class="field" data-dfsc-only hidden>YouTube Cookie 文件<input name="YOUTUBE_COOKIES_FILE" spellcheck="false" disabled></label>
               </div>
             </details>
             <div class="actions">

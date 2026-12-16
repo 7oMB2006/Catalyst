@@ -24,7 +24,7 @@ process.once("message", async init => {
     if (identity.instance !== init.instance || identity.fingerprint !== init.fingerprint
       || identity.webui?.auth !== "local-ticket-v1" || identity.webui?.managedEntry !== "dist/catalyst-webui.mjs") process.exit(1);
     const readSettings = async () => {
-      try { return await configurationReader.current(init, { optional: true }); }
+      try { return await new ConfigurationReader(new URL("../", import.meta.url)).current(init, { optional: true }); }
       catch { return { values: {}, secrets: {}, revision: "unconfigured" }; }
     };
     const installed = await readSettings();
@@ -36,7 +36,7 @@ process.once("message", async init => {
       const environment = configurationEnvironment(current, process.env, { models: false });
       const provider = current.values.provider || "stepfun";
       const key = `${provider.toUpperCase()}_API_KEY`;
-      if (current.hasSecret[key] === true) environment[key] = "configured";
+      if (current.secrets[key.toLowerCase()]) environment[key] = "configured";
       if (provider === "custom") {
         environment.CUSTOM_BASE_URL = current.values.custom_base_url || "";
         environment.CUSTOM_VIDEO_MODEL = current.values.custom_video_model || "";
@@ -44,7 +44,7 @@ process.once("message", async init => {
       }
       return environment;
     };
-    const configuration = init.settings === "independent-settings-v1"
+    const configuration = ["independent-settings-v1", "catalyst-settings-v1"].includes(init.settings)
       ? undefined : dfscReaderConfiguration(readSettings, environment);
     const { close: cleanup } = await startDfscSetup({
       port, profile, instance: init.instance, key: init.key, entry, environment, configuration,

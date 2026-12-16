@@ -745,7 +745,7 @@ async function startSetup(options) {
         if (editing) throw new SetupError(409, "Another save is running. Reload the page.");
         editing = true;
         try {
-          await configuration.save(body.revision, body.values);
+          await configuration.save(body.revision, body.values, dfsc ? body.routing : void 0);
           json(res, 200, await configPayload());
         } finally {
           editing = false;
@@ -827,7 +827,12 @@ var fields2 = {
   CUSTOM_BASE_URL: "custom_base_url",
   CUSTOM_VIDEO_MODEL: "custom_video_model",
   CUSTOM_ASR_MODEL: "custom_asr_model",
+  STEPFUN_ASR_LANGUAGE: "asr_language",
+  FFMPEG_PATH: "ffmpeg_path",
+  YTDLP_PATH: "ytdlp_path",
+  YTDLP_PYTHON: "ytdlp_python",
   BILIBILI_COOKIES_FILE: "bilibili_cookies_file",
+  YOUTUBE_COOKIES_FILE: "youtube_cookies_file",
   XIAOHONGSHU_COOKIES_FILE: "xiaohongshu_cookies_file"
 };
 var keyFields = {
@@ -849,7 +854,8 @@ function dfscConfiguration(request, environment, options = {}) {
       return {
         revision: data.revision,
         overrides: [],
-        readOnly: options.readOnly,
+        readOnly: options.readOnly || data.writable === false,
+        routing: data.routing,
         values: {
           ...Object.fromEntries(Object.entries(fields2).map(([name, id]) => [name, data.values[id] ?? ""])),
           BILIBILI_COOKIES_FROM_BROWSER: "",
@@ -859,7 +865,7 @@ function dfscConfiguration(request, environment, options = {}) {
       };
     },
     environment,
-    async save(revision, changes) {
+    async save(revision, changes, routeChange) {
       if (typeof revision !== "string" || !object(changes)) throw new SetupError(400, "Send a configuration revision and settings.");
       const current = await run();
       if (current.revision !== revision) throw new SetupError(409, "\u63D2\u4EF6\u8BBE\u7F6E\u5DF2\u66F4\u6539\u3002\u8BF7\u5237\u65B0\u540E\u91CD\u65B0\u63D0\u4EA4\u3002");
@@ -893,7 +899,22 @@ function dfscConfiguration(request, environment, options = {}) {
           throw new SetupError(422, "\u8BF7\u586B\u5199\u6709\u6548\u7684\u63A5\u53E3\u5730\u5740\u3002");
         }
       }
-      return (await run({ revision, values, secrets: secrets2 })).revision;
+      if (routeChange !== void 0 && (!object(routeChange) || !current.routing || routeChange.selection !== current.routing.revision || !object(routeChange.models) || !Array.isArray(routeChange.independentCapabilities)))
+        throw new SetupError(409, "\u6A21\u578B\u6765\u6E90\u5DF2\u66F4\u6539\u3002\u8BF7\u91CD\u65B0\u6253\u5F00\u9875\u9762\u540E\u518D\u4FDD\u5B58\u3002");
+      const routing = routeChange === void 0 ? {} : {
+        routing: {
+          models: routeChange.models,
+          independentCapabilities: routeChange.independentCapabilities,
+          ...routeChange.accountRevision !== void 0 ? { accountRevision: routeChange.accountRevision } : {}
+        }
+      };
+      return (await run({
+        revision,
+        values,
+        secrets: secrets2,
+        ...current.routing && { selection: current.routing.revision },
+        ...routing
+      })).revision;
     }
   };
 }
@@ -903,7 +924,7 @@ function dfscReaderConfiguration(read, environment) {
     const data = await read();
     const hasSecret = Object.fromEntries(Object.values(keyFields).map((id) => {
       const secret = data.secrets[id];
-      return [id, Boolean(secret && typeof secret === "object" && secret.action !== "delete")];
+      return [id, typeof secret === "string" ? Boolean(secret) : Boolean(secret && typeof secret === "object" && secret.action !== "delete")];
     }));
     return { revision: data.revision, values: data.values, hasSecret };
   }, environment, { readOnly: true });
@@ -912,7 +933,7 @@ function ipcSettings() {
   let sequence = 0;
   return (body) => new Promise((resolve, reject) => {
     const id = ++sequence;
-    const unavailable = () => new SetupError(503, "Catalyst \u63D2\u4EF6\u914D\u7F6E\u4E0D\u53EF\u7528\u3002\u8BF7\u5728 DFSC \u63D2\u4EF6\u4E2D\u5FC3\u68C0\u67E5\u914D\u7F6E\u3002");
+    const unavailable = () => new SetupError(503, "Catalyst \u8BBE\u7F6E\u6682\u4E0D\u53EF\u7528\u3002\u8BF7\u4ECE DFSC \u91CD\u65B0\u6253\u5F00\u9875\u9762\u3002");
     const finish = (error, data) => {
       clearTimeout(timeout);
       process.off("message", respond);
@@ -924,7 +945,11 @@ function ipcSettings() {
       if (!object(message) || message.type !== "dfsc-webui-settings-result" || message.id !== id) return;
       if (message.error === "stale-configuration") finish(new SetupError(409, "\u63D2\u4EF6\u8BBE\u7F6E\u5DF2\u66F4\u6539\u3002\u8BF7\u5237\u65B0\u540E\u91CD\u65B0\u63D0\u4EA4\u3002"));
       else if (message.error === "host-selection-incomplete")
-        finish(new SetupError(409, "\u72EC\u7ACB\u8BBE\u7F6E\u5DF2\u4FDD\u5B58\uFF0C\u4F46\u6A21\u578B\u6765\u6E90\u672A\u66F4\u65B0\u3002\u8BF7\u5728 DFSC \u63D2\u4EF6\u4E2D\u5FC3\u6838\u5BF9\u5E76\u91CD\u65B0\u4FDD\u5B58\u6765\u6E90\u3002"));
+        finish(new SetupError(409, "\u63D2\u4EF6\u8BBE\u7F6E\u5DF2\u4FDD\u5B58\uFF0C\u4F46\u6A21\u578B\u6765\u6E90\u672A\u66F4\u65B0\u3002\u8BF7\u91CD\u65B0\u6253\u5F00\u9875\u9762\u5E76\u91CD\u65B0\u4FDD\u5B58\u6765\u6E90\u3002"));
+      else if (message.error === "webui-key-required")
+        finish(new SetupError(422, "\u5207\u6362\u63A5\u53E3\u5730\u5740\u65F6\u8BF7\u91CD\u65B0\u586B\u5199\u5BF9\u5E94\u7684 API Key\u3002"));
+      else if (message.error === "read-only")
+        finish(new SetupError(409, "\u6A21\u578B\u6765\u6E90\u5DF2\u5931\u6548\u3002\u8BF7\u5148\u91CD\u65B0\u9009\u62E9\u5E76\u4FDD\u5B58\u6A21\u578B\u6765\u6E90\u3002"));
       else if (message.error === "invalid-configuration") finish(new SetupError(422, "\u914D\u7F6E\u65E0\u6548\u3002\u8BF7\u68C0\u67E5\u5DF2\u586B\u5199\u7684\u5B57\u6BB5\u3002"));
       else if (object(message.data) && typeof message.data.revision === "string" && object(message.data.values) && object(message.data.hasSecret)) finish(void 0, message.data);
       else finish(unavailable());

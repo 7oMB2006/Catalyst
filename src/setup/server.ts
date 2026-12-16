@@ -134,7 +134,7 @@ export async function startSetup(options: SetupOptions) {
         if (editing) throw new SetupError(409, "Another save is running. Reload the page.");
         editing = true;
         try {
-          await configuration.save(body.revision, body.values);
+          await configuration.save(body.revision, body.values, dfsc ? body.routing : undefined);
           json(res, 200, await configPayload());
         } finally { editing = false; }
         return;

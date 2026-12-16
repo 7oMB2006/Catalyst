@@ -10,7 +10,7 @@ The previous `0.1.0-preview.1` required a separate Catalyst checkout and did not
 
 1. Prepare Node.js 24+.
 2. Install the staged package. Start the WebUI from the plugin's WebUI tab; no source checkout or model key is required to open it.
-3. Assign text, image, video, and transcription sources in the DFSC plugin configuration. Use a DFSC account with explicit authorization, configure an independent provider, or leave a capability unassigned.
+3. In a compatible DFSC host, use the Catalyst WebUI to assign text, image, video and transcription sources and to edit independent providers, tool paths and Cookie file paths. Use the DFSC Broker with explicit authorization, choose an independent source, or leave a capability unassigned.
 4. Restart the current DFSC session after saving changes to apply them. Configure FFmpeg and yt-dlp for media workflows that require them. An optional compatible runtime override is available in the independent settings.
 
 The MCP service is `catalyst__research`. If it is absent, check Node.js, the runtime path, dependencies and the required session restart.

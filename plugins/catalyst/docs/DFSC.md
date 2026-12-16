@@ -10,7 +10,7 @@ Catalyst 是跨平台来源研究 MCP。`0.1.0-preview.4` 发布包带 Catalyst 
 
 1. 准备 Node.js 24+。
 2. 安装 `catalyst` 发布包。在 WebUI 页启动服务后点「打开 WebUI」，不需要先保存配置。
-3. 在 DFSC 插件配置中为文本、图片、视频和转写分配来源；独立来源可使用 StepFun、Gemini 或 OpenAI 兼容服务。官方来源使用 DFSC 中选定的账户与模型，需要单独授权。
+3. 在支持 Catalyst 设置协议的 DFSC 中，直接在 Catalyst 工作台分配文本、图片、视频和转写来源，并编辑独立 Provider、工具路径和 Cookie 文件设置。独立来源可使用 StepFun、Gemini 或 OpenAI 兼容服务。官方来源由 DFSC Broker 确认账户与模型，需要单独授权。
 4. 保存更改后，在 DFSC 重启当前会话以应用设置。需用外部工具时配置 yt-dlp 和 FFmpeg；需要复用已有 Catalyst 时，可在独立配置中指定同版运行时。
 
 服务标识为 `catalyst__research`。如果宿主没有加载它，先检查 Node.js、运行时路径、依赖和保存后的会话重启状态。

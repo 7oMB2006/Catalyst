@@ -20,9 +20,9 @@ export class SetupError extends Error {
 }
 
 export interface SetupConfiguration {
-  read(): Promise<{ revision: string; values: Record<string, string>; configured: Record<string, boolean>; overrides: string[]; readOnly?: boolean }>;
+  read(): Promise<{ revision: string; values: Record<string, string>; configured: Record<string, boolean>; overrides: string[]; readOnly?: boolean; routing?: unknown }>;
   environment(): Promise<NodeJS.ProcessEnv>;
-  save(revision: unknown, values: unknown): Promise<string>;
+  save(revision: unknown, values: unknown, routing?: unknown): Promise<string>;
 }
 
 export function envConfiguration(file: string, env: NodeJS.ProcessEnv): SetupConfiguration {

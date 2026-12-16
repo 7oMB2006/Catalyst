@@ -12,7 +12,12 @@ const fields = {
   CUSTOM_BASE_URL: "custom_base_url",
   CUSTOM_VIDEO_MODEL: "custom_video_model",
   CUSTOM_ASR_MODEL: "custom_asr_model",
+  STEPFUN_ASR_LANGUAGE: "asr_language",
+  FFMPEG_PATH: "ffmpeg_path",
+  YTDLP_PATH: "ytdlp_path",
+  YTDLP_PYTHON: "ytdlp_python",
   BILIBILI_COOKIES_FILE: "bilibili_cookies_file",
+  YOUTUBE_COOKIES_FILE: "youtube_cookies_file",
   XIAOHONGSHU_COOKIES_FILE: "xiaohongshu_cookies_file",
 } as const;
 const keyFields = {
@@ -21,7 +26,10 @@ const keyFields = {
   CUSTOM_API_KEY: "custom_api_key",
 } as const;
 const object = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === "object" && !Array.isArray(value));
-interface Snapshot { revision: string; values: Record<string, string>; hasSecret: Record<string, boolean> }
+interface Snapshot {
+  revision: string; values: Record<string, string>; hasSecret: Record<string, boolean>; writable?: boolean;
+  routing?: { revision: string };
+}
 type Request = (body?: unknown) => Promise<Snapshot>;
 
 export function dfscConfiguration(request: Request, environment: SetupConfiguration["environment"], options: { readOnly?: boolean } = {}): SetupConfiguration {
@@ -35,7 +43,7 @@ export function dfscConfiguration(request: Request, environment: SetupConfigurat
     async read() {
       const data = await run();
       return {
-        revision: data.revision, overrides: [], readOnly: options.readOnly,
+        revision: data.revision, overrides: [], readOnly: options.readOnly || data.writable === false, routing: data.routing,
         values: {
           ...Object.fromEntries(Object.entries(fields).map(([name, id]) => [name, data.values[id] ?? ""])),
           BILIBILI_COOKIES_FROM_BROWSER: "", XIAOHONGSHU_COOKIES_FROM_BROWSER: "",
@@ -44,7 +52,7 @@ export function dfscConfiguration(request: Request, environment: SetupConfigurat
       };
     },
     environment,
-    async save(revision, changes) {
+    async save(revision, changes, routeChange) {
       if (typeof revision !== "string" || !object(changes)) throw new SetupError(400, "Send a configuration revision and settings.");
       const current = await run();
       if (current.revision !== revision) throw new SetupError(409, "插件设置已更改。请刷新后重新提交。");
@@ -78,7 +86,15 @@ export function dfscConfiguration(request: Request, environment: SetupConfigurat
           throw new SetupError(422, "请填写有效的接口地址。");
         }
       }
-      return (await run({ revision, values, secrets })).revision;
+      if (routeChange !== undefined && (!object(routeChange) || !current.routing || routeChange.selection !== current.routing.revision
+        || !object(routeChange.models) || !Array.isArray(routeChange.independentCapabilities)))
+        throw new SetupError(409, "模型来源已更改。请重新打开页面后再保存。");
+      const routing = routeChange === undefined ? {} : {
+        routing: { models: routeChange.models, independentCapabilities: routeChange.independentCapabilities,
+          ...(routeChange.accountRevision !== undefined ? { accountRevision: routeChange.accountRevision } : {}) },
+      };
+      return (await run({ revision, values, secrets,
+        ...(current.routing && { selection: current.routing.revision }), ...routing })).revision;
     },
   };
 }
@@ -92,7 +108,8 @@ export function dfscReaderConfiguration(
     const data = await read();
     const hasSecret = Object.fromEntries(Object.values(keyFields).map(id => {
       const secret = data.secrets[id];
-      return [id, Boolean(secret && typeof secret === "object" && (secret as { action?: string }).action !== "delete")];
+      return [id, typeof secret === "string" ? Boolean(secret) : Boolean(secret && typeof secret === "object"
+        && (secret as { action?: string }).action !== "delete")];
     }));
     return { revision: data.revision, values: data.values, hasSecret };
   }, environment, { readOnly: true });
@@ -102,7 +119,7 @@ function ipcSettings(): Request {
   let sequence = 0;
   return body => new Promise((resolve, reject) => {
     const id = ++sequence;
-    const unavailable = () => new SetupError(503, "Catalyst 插件配置不可用。请在 DFSC 插件中心检查配置。");
+    const unavailable = () => new SetupError(503, "Catalyst 设置暂不可用。请从 DFSC 重新打开页面。");
     const finish = (error?: SetupError, data?: Snapshot) => {
       clearTimeout(timeout);
       process.off("message", respond);
@@ -114,7 +131,11 @@ function ipcSettings(): Request {
       if (!object(message) || message.type !== "dfsc-webui-settings-result" || message.id !== id) return;
       if (message.error === "stale-configuration") finish(new SetupError(409, "插件设置已更改。请刷新后重新提交。"));
       else if (message.error === "host-selection-incomplete")
-        finish(new SetupError(409, "独立设置已保存，但模型来源未更新。请在 DFSC 插件中心核对并重新保存来源。"));
+        finish(new SetupError(409, "插件设置已保存，但模型来源未更新。请重新打开页面并重新保存来源。"));
+      else if (message.error === "webui-key-required")
+        finish(new SetupError(422, "切换接口地址时请重新填写对应的 API Key。"));
+      else if (message.error === "read-only")
+        finish(new SetupError(409, "模型来源已失效。请先重新选择并保存模型来源。"));
       else if (message.error === "invalid-configuration") finish(new SetupError(422, "配置无效。请检查已填写的字段。"));
       else if (object(message.data) && typeof message.data.revision === "string"
         && object(message.data.values) && object(message.data.hasSecret)) finish(undefined, message.data as unknown as Snapshot);
