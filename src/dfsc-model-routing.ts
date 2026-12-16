@@ -14,12 +14,12 @@ interface Host {
   invoke(request: { requestId: string; revision: string; capability: ModelCapability; input: Input },
     options?: { signal?: AbortSignal }): Promise<{ text: string }>;
 }
-type Routing = { host: Host; revision: string };
+type Routing = { host: Host; revision: string; leaseRevision?: string };
 let routing: Routing | undefined;
 
-export function installDfscModelRouting(next: Routing): void {
+export function installDfscModelRouting(next: Pick<Routing, "host" | "revision">): void {
   if (routing || !/^[a-f0-9]{64}$/u.test(next.revision)) throw new Error("Invalid DFSC model selection.");
-  routing = next;
+  routing = { host: next.host, revision: next.revision };
 }
 
 export function dfscModelRevision(): string | undefined { return routing?.revision; }
@@ -37,9 +37,12 @@ const stale = () => Object.assign(new Error("The DFSC model selection changed. R
   code: "STALE_CONTEXT",
 });
 
-async function currentContext(host: Host, context?: ExecutionContext) {
-  const current = await host.context({ signal: context?.signal });
-  if (!routing || current.revision !== routing.revision) throw stale();
+async function currentContext(active: Routing, context?: ExecutionContext) {
+  const current = await active.host.context({ signal: context?.signal });
+  // The launch revision identifies saved settings. The authenticated Broker context
+  // has its own per-launch revision, which must not change within this process.
+  if (active.leaseRevision !== undefined && current.revision !== active.leaseRevision) throw stale();
+  active.leaseRevision ??= current.revision;
   return current;
 }
 
@@ -48,20 +51,20 @@ export async function assertDfscCapabilities(capabilities: readonly ModelCapabil
   if (!active || active.host.mode !== "follow") return;
   const required = capabilities.filter(capability => !directModel(capability));
   if (!required.length) return;
-  const current = await currentContext(active.host, context);
+  const current = await currentContext(active, context);
   for (const capability of required) {
     if (!current.capabilities.find(item => item.id === capability)?.available) throw unavailable();
   }
 }
 
 export async function invokeDfscModel(capability: ModelCapability, input: Input, context?: ExecutionContext): Promise<string> {
-  const host = routing?.host;
-  if (!host || directModel(capability) || host.mode !== "follow") throw unavailable();
+  const active = routing;
+  if (!active || directModel(capability) || active.host.mode !== "follow") throw unavailable();
   const options = { signal: context?.signal };
-  const current = await currentContext(host, context);
+  const current = await currentContext(active, context);
   const capabilityState = current.capabilities.find(item => item.id === capability);
   if (!capabilityState?.available) throw unavailable();
-  const result = await host.invoke({ requestId: randomUUID(), revision: current.revision, capability, input }, options);
+  const result = await active.host.invoke({ requestId: randomUUID(), revision: current.revision, capability, input }, options);
   if (typeof result.text !== "string" || !result.text.trim()) throw new Error("DFSC returned no model output.");
   return result.text;
 }

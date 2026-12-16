@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 var routing;
 function installDfscModelRouting(next) {
   if (routing || !/^[a-f0-9]{64}$/u.test(next.revision)) throw new Error("Invalid DFSC model selection.");
-  routing = next;
+  routing = { host: next.host, revision: next.revision };
 }
 function dfscModelRevision() {
   return routing?.revision;
@@ -22,9 +22,10 @@ var unavailable = () => Object.assign(new Error("This model capability is unavai
 var stale = () => Object.assign(new Error("The DFSC model selection changed. Restart the current session."), {
   code: "STALE_CONTEXT"
 });
-async function currentContext(host, context) {
-  const current = await host.context({ signal: context?.signal });
-  if (!routing || current.revision !== routing.revision) throw stale();
+async function currentContext(active, context) {
+  const current = await active.host.context({ signal: context?.signal });
+  if (active.leaseRevision !== void 0 && current.revision !== active.leaseRevision) throw stale();
+  active.leaseRevision ??= current.revision;
   return current;
 }
 async function assertDfscCapabilities(capabilities, context) {
@@ -32,19 +33,19 @@ async function assertDfscCapabilities(capabilities, context) {
   if (!active || active.host.mode !== "follow") return;
   const required = capabilities.filter((capability) => !directModel(capability));
   if (!required.length) return;
-  const current = await currentContext(active.host, context);
+  const current = await currentContext(active, context);
   for (const capability of required) {
     if (!current.capabilities.find((item) => item.id === capability)?.available) throw unavailable();
   }
 }
 async function invokeDfscModel(capability, input, context) {
-  const host = routing?.host;
-  if (!host || directModel(capability) || host.mode !== "follow") throw unavailable();
+  const active = routing;
+  if (!active || directModel(capability) || active.host.mode !== "follow") throw unavailable();
   const options = { signal: context?.signal };
-  const current = await currentContext(host, context);
+  const current = await currentContext(active, context);
   const capabilityState = current.capabilities.find((item) => item.id === capability);
   if (!capabilityState?.available) throw unavailable();
-  const result = await host.invoke({ requestId: randomUUID(), revision: current.revision, capability, input }, options);
+  const result = await active.host.invoke({ requestId: randomUUID(), revision: current.revision, capability, input }, options);
   if (typeof result.text !== "string" || !result.text.trim()) throw new Error("DFSC returned no model output.");
   return result.text;
 }
