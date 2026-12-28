@@ -234,3 +234,90 @@ test("invalid or cancelled window work stops before temp creation and subprocess
     assert.deepEqual(directories, []);
   });
 });
+
+test("a preparation subprocess deadline is retryable and removes its partial output", {
+  skip: process.platform === "win32" ? "requires a POSIX fixture executable" : false,
+}, async () => {
+  const directory = await fs.mkdtemp(path.join(tmpdir(), "catalyst-prepare-deadline-"));
+  const executable = path.join(directory, "ffmpeg");
+  const started = path.join(directory, "started");
+  try {
+    await fs.writeFile(executable, "#!/bin/sh\nfor output do :; done\nprintf fixture > \"$output\"\nprintf started > " +
+      "'" + started.replaceAll("'", "'\"'\"'") + "'\nexec sleep 20\n", { mode: 0o700 });
+    await withEnv({ FFMPEG_PATH: executable }, () => trackDirectories(async (directories) => {
+      const execution = { signal: new AbortController().signal, deadlineMs: Date.now() + 1000 };
+      await assert.rejects(prepareResearchWindow("fixture.mp4", "multimodal", "low", execution), {
+        code: "TIMEOUT", retryable: true,
+      });
+      assert.equal(await fs.readFile(started, "utf8"), "started");
+      assert.equal(directories.length, 1);
+      await assert.rejects(fs.access(directories[0]), { code: "ENOENT" });
+    }));
+  } finally { await fs.rm(directory, { recursive: true, force: true }); }
+});
+
+test("the macOS CA endpoint rejects missing tokens, redacts diagnostics and closes on a child deadline", {
+  skip: process.platform !== "darwin" ? "Secure Transport fallback is macOS-specific" : false,
+  timeout: 15_000,
+}, async () => {
+  const directory = await fs.mkdtemp(path.join(tmpdir(), "catalyst-ca-fallback-test-"));
+  const downloader = path.join(directory, "stub.mjs");
+  const log = path.join(directory, "endpoint.json");
+  try {
+    await fs.writeFile(downloader, String.raw`
+import { writeFileSync } from "node:fs";
+const args = process.argv.slice(2);
+if (args.includes("--skip-download")) {
+  console.log(JSON.stringify({duration:4276,formats:[{format_id:"fixture",height:360,vcodec:"h264",acodec:"aac"}]}));
+  process.exit(0);
+}
+const input = args.find(arg => arg.startsWith("ffmpeg_i:"));
+const ca = input.match(/http:\/\/127\.0\.0\.1:[^']+/)?.[0];
+if (!ca) {
+  console.error("Protocol 'file' not on whitelist 'http,https,tls,tcp'!\nERROR: ffmpeg exited with code 1");
+  process.exit(1);
+}
+const url = new URL(ca);
+const unauthenticated = await fetch(new URL(url.pathname, url));
+await unauthenticated.text();
+const authenticated = await fetch(url);
+const trustBundle = await authenticated.text();
+writeFileSync(process.env.CATALYST_TEST_CA_LOG, JSON.stringify({
+  origin:url.origin, action:process.env.CATALYST_TEST_CA_ACTION, denied:unauthenticated.status, allowed:authenticated.status,
+  pem:trustBundle.startsWith("-----BEGIN CERTIFICATE-----"),
+  verified:input.includes("-tls_verify 1"), whitelist:args.some(arg => arg.includes("-protocol_whitelist")),
+  proxyExclusions:process.env.no_proxy,
+}));
+if (process.env.CATALYST_TEST_CA_ACTION === "deadline") {
+  setInterval(() => {}, 10_000);
+} else {
+  console.error("Fixture downloader diagnostic: " + url.searchParams.get("token"));
+  process.exitCode = 1;
+}
+`);
+    await withEnv({
+      YTDLP_PATH: downloader, YTDLP_PYTHON: process.execPath,
+      BILIBILI_COOKIES_FILE: undefined, BILIBILI_COOKIES_FROM_BROWSER: undefined,
+      CATALYST_TEST_CA_LOG: log, no_proxy: "fixture.invalid", NO_PROXY: "fixture.invalid",
+    }, async () => {
+      for (const action of ["diagnostic", "deadline"]) {
+        await withEnv({ CATALYST_TEST_CA_ACTION: action }, async () => trackDirectories(async (directories) => {
+          const execution = { signal: new AbortController().signal, deadlineMs: Date.now() + 3000 };
+          const expected = action === "deadline"
+            ? { code: "TIMEOUT", retryable: true }
+            : { code: "ACQUISITION_FAILED", message: "Fixture downloader diagnostic: [credential omitted]\n" };
+          await assert.rejects(acquireMediaWindow(video, request, execution), expected);
+          const { origin, ...observed } = JSON.parse(await fs.readFile(log, "utf8"));
+          assert.deepEqual(observed, {
+            action, denied:404, allowed:200, pem:true, verified:true, whitelist:false,
+            proxyExclusions:"fixture.invalid,127.0.0.1",
+          });
+          assert.equal(directories.length, 1);
+          await assert.rejects(fs.access(directories[0]), { code: "ENOENT" });
+          await assert.rejects(fetch(origin, { signal: AbortSignal.timeout(1000) }),
+            (error: Error) => (error.cause as NodeJS.ErrnoException | undefined)?.code === "ECONNREFUSED");
+        }));
+      }
+    });
+  } finally { await fs.rm(directory, { recursive: true, force: true }); }
+});

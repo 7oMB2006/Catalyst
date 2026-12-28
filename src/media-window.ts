@@ -1,11 +1,14 @@
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { getCACertificates } from "node:tls";
-import { AcquisitionError, probeMedia, remainingTime, runYtDlp } from "./acquisition.js";
+import { AcquisitionError, probeMedia, remainingTime, runYtDlp, type YtDlpOptions } from "./acquisition.js";
 import type { ExecutionContext, MediaAsset, ResearchMode, ResearchRequest, VideoIdentity } from "./contracts.js";
 import { assessDownloadedQuality, parseYtDlpMetadata, resolveSourceQuality, selectYtDlpFormat, type YtDlpFormat, type YtDlpMetadata } from "./media-quality.js";
-import { runProcess } from "./process.js";
+import { ProcessExecutionError, runProcess } from "./process.js";
 import { getFfmpegPath, type MediaDetail } from "./video-analysis.js";
 import { providerEnvironment } from "./provider-config.js";
 
@@ -37,14 +40,64 @@ async function directoryBytes(directory: string): Promise<number> {
 /** yt-dlp parses downloader argument strings with Python shlex, including on Windows. */
 function downloaderArgument(value: string): string { return `'${value.replaceAll("'", `'"'"'`)}'`; }
 
-async function writeTrustedCaBundle(directory: string): Promise<string> {
+function trustedCaBundle(): string {
   // Use the Node process's effective default trust configuration: bundled roots,
   // extra startup CAs, and system roots only when Node was configured to use them.
   const certificates = getCACertificates("default");
   if (!certificates.length) throw new AcquisitionError("CONFIGURATION", "No trusted CA certificates are configured for verified media acquisition.");
-  const bundle = path.join(directory, CA_FILE);
-  await fs.writeFile(bundle, certificates.join("\n") + "\n", { mode: 0o600 });
-  return bundle;
+  return certificates.join("\n") + "\n";
+}
+
+function secureTransportBlockedCaFile(error: unknown): boolean {
+  if (process.platform !== "darwin" || !(error instanceof AcquisitionError) || error.code !== "ACQUISITION_FAILED") return false;
+  const protocols = error.message.match(/\bProtocol 'file' not on whitelist '([a-z,]+)'/i)?.[1]?.split(",");
+  return !!protocols?.includes("http") && protocols.includes("tls") && /ffmpeg exited with code [1-9]/i.test(error.message);
+}
+
+/** Secure Transport opens ca_file through FFmpeg's input protocols. Serve the same
+ * trust bundle over loopback without allowing remote media to use file URLs.
+ */
+async function withLoopbackCaBundle<T>(
+  bundle: string, context: ExecutionContext, use: (url: string, options: YtDlpOptions) => Promise<T>,
+): Promise<T> {
+  remainingTime(context);
+  const host = "127.0.0.1";
+  const token = randomBytes(24).toString("hex");
+  const resource = "/trusted-ca.pem?token=" + token;
+  const server = createServer((request, response) => {
+    if (request.url !== resource || request.method !== "GET") {
+      response.writeHead(404).end();
+      return;
+    }
+    // FFmpeg's PEM reader needs a known size.
+    response.writeHead(200, {
+      "Content-Type": "application/x-pem-file",
+      "Content-Length": Buffer.byteLength(bundle),
+      "Cache-Control": "no-store",
+    }).end(bundle);
+  });
+  try {
+    server.listen({ host, port: 0, exclusive: true });
+    try { await once(server, "listening", { signal: context.signal }); }
+    catch {
+      context.signal.throwIfAborted();
+      throw new AcquisitionError("DEPENDENCY_MISSING", "Unable to serve the TLS trust bundle on local loopback. Set FFMPEG_PATH to an FFmpeg build that supports local CA files for verified HTTPS.");
+    }
+    const address = server.address();
+    if (!address || typeof address !== "object") throw new AcquisitionError("DEPENDENCY_MISSING", "The local TLS trust bundle listener has no usable address.");
+    // Keep the CA request local even if the downloader inherits an HTTP proxy.
+    const proxyExclusions = process.env.no_proxy ?? process.env.NO_PROXY;
+    const noProxy = proxyExclusions === "*" ? "*" : [proxyExclusions, host].filter(Boolean).join(",");
+    return await use(`http://${host}:${address.port}${resource}`, {
+      env: { ...process.env, no_proxy: noProxy, NO_PROXY: noProxy },
+      diagnosticSecret: token,
+    });
+  } finally {
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    });
+  }
 }
 
 function defaultWindowSelector(available: YtDlpMetadata, request: ResearchRequest): string {
@@ -119,6 +172,9 @@ async function probeWindow(mediaPath: string, context: ExecutionContext): Promis
     diagnostic = result.stderr;
   } catch (error) {
     context.signal.throwIfAborted();
+    if (error instanceof ProcessExecutionError && error.code === "ETIMEDOUT") {
+      throw new AcquisitionError("TIMEOUT", "FFmpeg timed out while verifying the acquired window.", true);
+    }
     if ((error as { code?: string }).code === "ENOENT") throw new AcquisitionError("DEPENDENCY_MISSING", "The configured FFmpeg executable could not be started.");
     throw new AcquisitionError("MEDIA_VALIDATION_FAILED", "The acquired window could not be decoded by FFmpeg.");
   }
@@ -147,7 +203,9 @@ export async function acquireMediaWindow(video: VideoIdentity, request: Research
   const limit = Math.min(mediaByteLimit(), request.maxAcquiredBytes ?? Infinity);
   const directory = await fs.mkdtemp(path.join(tmpdir(), "catalyst-media-window-"));
   try {
-    const caBundle = await writeTrustedCaBundle(directory);
+    const caBundle = trustedCaBundle();
+    const caFile = path.join(directory, CA_FILE);
+    await fs.writeFile(caFile, caBundle, { mode: 0o600 });
     const available = await probeMedia(video.canonicalUrl, video.platform, context);
     // Platform APIs sometimes round a terminal duration to whole seconds while
     // the media extractor reports the fractional stream duration. yt-dlp itself
@@ -161,16 +219,23 @@ export async function acquireMediaWindow(video: VideoIdentity, request: Research
     const quality = request.sourceQuality ? resolveSourceQuality(request.sourceQuality) : undefined;
     const selection = quality ? selectYtDlpFormat(available, quality) : undefined;
     const selector = selection?.selector ?? defaultWindowSelector(available, request);
-    const { stdout } = await guardedDownload(directory, limit, context, (guarded) => runYtDlp([
-      "--no-continue", "--restrict-filenames", "--no-progress", "--max-filesize", String(limit),
-      "--ffmpeg-location", getFfmpegPath(), "--merge-output-format", "mp4", "--print-json",
-      "--download-sections", `*${start}-${end}`, "--force-keyframes-at-cuts",
-      "--downloader-args", `ffmpeg_i:-rw_timeout 15000000 -tls_verify 1 -ca_file ${downloaderArgument(caBundle)}`,
-      // Override --print-json's implicit quiet log level and cap FFmpeg's output.
-      // Packets may overshoot -fs; the shared directory guard also checks size.
-      "--downloader-args", `ffmpeg_o:-loglevel error -fs ${limit + 1}`,
-      "-f", selector, "-o", path.join(directory, "window.%(ext)s"), "--", video.canonicalUrl,
-    ], video.platform, guarded));
+    const { stdout } = await guardedDownload(directory, limit, context, async (guarded) => {
+      const download = (ca: string, options?: YtDlpOptions) => runYtDlp([
+        "--no-continue", "--restrict-filenames", "--no-progress", "--max-filesize", String(limit),
+        "--ffmpeg-location", getFfmpegPath(), "--merge-output-format", "mp4", "--print-json",
+        "--download-sections", `*${start}-${end}`, "--force-keyframes-at-cuts",
+        "--downloader-args", `ffmpeg_i:-rw_timeout 15000000 -tls_verify 1 -ca_file ${downloaderArgument(ca)}`,
+        // Override --print-json's implicit quiet log level and cap FFmpeg's output.
+        // Packets may overshoot -fs; the shared directory guard also checks size.
+        "--downloader-args", `ffmpeg_o:-loglevel error -fs ${limit + 1}`,
+        "-f", selector, "-o", path.join(directory, "window.%(ext)s"), "--", video.canonicalUrl,
+      ], video.platform, guarded, options);
+      try { return await download(caFile); }
+      catch (error) {
+        if (!secureTransportBlockedCaFile(error)) throw error;
+        return withLoopbackCaBundle(caBundle, guarded, download);
+      }
+    });
     const files = (await fs.readdir(directory)).filter((name) => MEDIA_FILE.test(name));
     if (files.length !== 1) throw new AcquisitionError("MEDIA_UNAVAILABLE", "The downloader did not produce exactly one bounded media window.");
     const mediaPath = path.join(directory, files[0]);
@@ -238,6 +303,9 @@ export async function prepareResearchWindow(assetPath: string, mode: ResearchMod
     await fs.rm(directory, { recursive: true, force: true });
     context.signal.throwIfAborted();
     if (error instanceof AcquisitionError) throw error;
+    if (error instanceof ProcessExecutionError && error.code === "ETIMEDOUT") {
+      throw new AcquisitionError("TIMEOUT", "FFmpeg timed out while preparing the bounded research window.", true);
+    }
     if ((error as { code?: string }).code === "ENOENT") throw new AcquisitionError("DEPENDENCY_MISSING", "The configured FFmpeg executable could not be started.");
     throw new AcquisitionError("MEDIA_TRANSFORM_FAILED", "FFmpeg could not prepare the bounded research window.");
   }

@@ -1,4 +1,11 @@
 import test from "node:test";
+import { once } from "node:events";
+import { createServer as createHttpsServer } from "node:https";
+import type { AddressInfo } from "node:net";
+import { promisify } from "node:util";
+import { createRequire } from "node:module";
+import { runProcess } from "../src/process.js";
+import { researchResultSchema } from "../src/result-schema.js";
 import { discoveryResultSchema } from "../src/discovery-schema.js";
 import { comparisonResultSchema } from "../src/comparison-schema.js";
 import { followupPlanResultSchema } from "../src/followup-plan-schema.js";
@@ -24,11 +31,11 @@ function buildServer(): Promise<void> {
   });
 }
 
-async function connect(directory: string, entry = "index", options: { hook?: string; compiled?: boolean; env?: Record<string, string> } = {}) {
-  if (options.compiled) await buildServer();
+async function connect(directory: string, entry = "index", options: { hook?: string; compiled?: boolean; compiledEntry?: string; env?: Record<string, string> } = {}) {
+  if (options.compiled && !options.compiledEntry) await buildServer();
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: [...(options.hook ? ["--import", pathToFileURL(options.hook).href] : []), ...(options.compiled ? [`dist/${entry}.js`] : ["--import", "tsx", `src/${entry}.ts`])],
+    args: [...(options.hook ? ["--import", pathToFileURL(options.hook).href] : []), ...(options.compiled ? [options.compiledEntry ?? `dist/${entry}.js`] : ["--import", "tsx", `src/${entry}.ts`])],
     cwd: process.cwd(),
     stderr: "pipe",
     env: { ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)), CATALYST_SESSION_DIR: directory, ...options.env },
@@ -478,5 +485,206 @@ test("a new stdio process reads, lists and deletes an independent follow-up with
   } finally {
     await client?.close();
     await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
+const sectionTestDownloader = process.env.CATALYST_TEST_SECTION_YTDLP;
+test("compiled MCP acquires and resumes verified nonzero HTTPS sections on macOS", {
+  timeout: 60_000,
+  skip: process.platform !== "darwin" || !sectionTestDownloader ? "requires macOS and CATALYST_TEST_SECTION_YTDLP" : false,
+}, async (t) => {
+  const directory = await fs.mkdtemp(join(tmpdir(), "catalyst-mcp-https-"));
+  const work = join(directory, "tmp");
+  const ca = join(directory, "fixture-ca.pem"), source = join(directory, "source.mp4");
+  const hook = join(directory, "fixture.mjs"), wrapper = join(directory, "downloader.mjs");
+  const trace = join(directory, "trace.jsonl");
+  const ffmpeg = createRequire(import.meta.url)("ffmpeg-static") as string;
+  const windows = [{start_seconds:10,end_seconds:130}, {start_seconds:130,end_seconds:250}, {start_seconds:250,end_seconds:370}];
+  let client: Client | undefined, server: ReturnType<typeof createHttpsServer> | undefined;
+  try {
+    await fs.mkdir(work);
+    // The private key of this synthetic identity stays in memory.
+    const { stdout: pem } = await promisify(execFile)("/usr/bin/openssl", [
+      "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost",
+      "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1", "-addext", "extendedKeyUsage=serverAuth",
+      "-addext", "keyUsage=digitalSignature,keyEncipherment,keyCertSign", "-keyout", "/dev/stdout",
+    ]);
+    const cert = pem.match(/-----BEGIN CERTIFICATE-----[^]*?-----END CERTIFICATE-----/)?.[0];
+    const key = pem.match(/-----BEGIN [A-Z ]*PRIVATE KEY-----[^]*?-----END [A-Z ]*PRIVATE KEY-----/)?.[0];
+    assert.ok(cert && key);
+    await fs.writeFile(ca, cert);
+    await runProcess(ffmpeg, [
+      "-loglevel", "error", "-f", "lavfi", "-i", "color=blue:size=160x90:rate=5",
+      "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", "372", "-c:v", "libx264",
+      "-g", "10", "-c:a", "aac", "-movflags", "+faststart", source,
+    ], { timeout: 10_000 });
+    const media = await fs.readFile(source);
+    server = createHttpsServer({ key, cert }, (req, res) => {
+      const range = req.headers.range?.match(/^bytes=(\d+)-(\d*)$/);
+      const start = Number(range?.[1] || 0);
+      const end = Math.min(Number(range?.[2] || media.length - 1), media.length - 1);
+      res.writeHead(range ? 206 : 200, {
+        "Content-Length": end - start + 1, "Content-Type": "video/mp4", "Accept-Ranges": "bytes",
+        ...(range ? { "Content-Range": "bytes " + start + "-" + end + "/" + media.length } : {}),
+      });
+      res.end(req.method === "HEAD" ? undefined : media.subarray(start, end + 1));
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+    const infoJson = join(directory, "source-info.json");
+    const fixtureUrl = "https://localhost:"+port+"/fixture.mp4";
+    await fs.writeFile(infoJson, JSON.stringify({
+      id:"fixture", title:"Synthetic source", duration:372, webpage_url:fixtureUrl,
+      formats:[{format_id:"fixture",url:fixtureUrl,protocol:"https",ext:"mp4",width:160,height:90,fps:5,vcodec:"h264",acodec:"aac"}],
+    }));
+    await fs.writeFile(wrapper, String.raw`
+import { spawnSync } from "node:child_process";
+import { appendFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const index = args.indexOf("--download-sections");
+const section = index >= 0 ? args[index+1] : null;
+const caUrl = args.find(arg => arg.startsWith("ffmpeg_i:"))?.match(/http:\/\/127\.0\.0\.1:[^']+/)?.[0];
+const probe = args.includes("--skip-download");
+const target = process.env.CATALYST_TEST_FIXTURE_URL;
+if (args.includes("--cookies") || args.includes("--cookies-from-browser") || !target.startsWith("https://localhost:")) {
+  throw new Error("Unexpected downloader inputs");
+}
+const result = section && section === process.env.CATALYST_TEST_FAIL_SECTION
+  ? {stdout:"", stderr:"ERROR: simulated 503 acquisition failure", status:1}
+  : spawnSync(process.env.CATALYST_TEST_REAL_DOWNLOADER, [...args.slice(0,-2), "--load-info-json", process.env.CATALYST_TEST_FIXTURE_INFO], {encoding:"utf8", maxBuffer:16*1024*1024,
+      env:{...process.env, SSL_CERT_FILE:process.env.CATALYST_TEST_FIXTURE_CA}});
+appendFileSync(process.env.CATALYST_TEST_FIXTURE_TRACE, JSON.stringify({kind:probe?"probe":section?"section":"ordinary", section, caOrigin:caUrl ? new URL(caUrl).origin : undefined, exit:result.status,
+  blockedFile:/Protocol 'file' not on whitelist/.test(result.stderr || ""),
+  tlsFailure:/Unable to negotiate TLS\/SSL session|certificate verify failed/i.test(result.stderr || "")})+"\n");
+process.stdout.write(result.stdout || "");
+process.stderr.write(result.stderr || "");
+process.exitCode = result.status ?? 1;
+`);
+    await fs.writeFile(hook, String.raw`
+import { appendFileSync } from "node:fs";
+const record = value => appendFileSync(process.env.CATALYST_TEST_FIXTURE_TRACE, JSON.stringify(value)+"\n");
+const json = value => new Response(JSON.stringify(value), {headers:{"Content-Type":"application/json"}});
+globalThis.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === "string" ? input : input.url ?? input.toString());
+  if (url.hostname === "api.bilibili.com" && url.pathname === "/x/web-interface/view") {
+    return json({code:0,data:{aid:1,cid:2,title:"Synthetic color",desc:"Synthetic test source",duration:372,owner:{name:"Fixture",mid:1},pubdate:1,tname:"Other",stat:{},pages:[{cid:2,duration:372,part:"Synthetic source"}]}});
+  }
+  if (url.hostname === "api.bilibili.com" && url.pathname === "/x/tag/archive/tags") return json({code:0,data:[]});
+  if (url.hostname === "api.bilibili.com" && url.pathname === "/x/player/v2") return json({code:0,data:{subtitle:{subtitles:[]}}});
+  if (url.hostname === "provider.fixture" && url.pathname.endsWith("/audio/asr/sse")) {
+    record({kind:"asr"});
+    return new Response('data: {"type":"transcript.text.done","text":"Synthetic ASR fixture."}\n\n');
+  }
+  if (url.hostname === "provider.fixture" && url.pathname.endsWith("/chat/completions")) {
+    const content = JSON.parse(init.body).messages[0].content;
+    const prompt = Array.isArray(content) ? content.find(part => part.type === "text").text : content;
+    const synthesis = prompt.includes("SYNTHESIS:");
+    const marker = synthesis || !prompt.includes("PRIMARY EVIDENCE:\n\n") ? "EVIDENCE:\n\n" : "PRIMARY EVIDENCE:\n\n";
+    const primary = JSON.parse(prompt.slice(prompt.lastIndexOf(marker) + marker.length)).filter(item=>item.kind!=="metadata");
+    record({kind:synthesis?"synthesis":content.some?.(part=>part.type==="video_url")?"vision":"language", ids:primary.map(item=>item.id)});
+    const findings = primary.map(item=>({statement:"Observation for "+item.id,evidence_ids:[item.id],limitations:["Synthetic fixture"]}));
+    return json({choices:[{message:{content:JSON.stringify({analysis:"Fixture answer",findings,relevance_score:1})}}]});
+  }
+  throw new Error("Unexpected fixture request "+url.hostname+url.pathname);
+};
+`);
+    const env = {
+      TMPDIR:work, CATALYST_TASK_DIR:join(directory,"tasks"), FFMPEG_PATH:ffmpeg,
+      YTDLP_PATH:wrapper, YTDLP_PYTHON:process.execPath, BILIBILI_COOKIES_FILE:"", BILIBILI_COOKIES_FROM_BROWSER:"",
+      // The media hostname is already exempt. The CA endpoint must also bypass this proxy.
+      NODE_EXTRA_CA_CERTS:ca, NODE_USE_SYSTEM_CA:"",
+      http_proxy:"http://127.0.0.1:1", HTTP_PROXY:"http://127.0.0.1:1",
+      https_proxy:"http://127.0.0.1:1", HTTPS_PROXY:"http://127.0.0.1:1",
+      no_proxy:"localhost", NO_PROXY:"localhost",
+      CATALYST_TEST_REAL_DOWNLOADER:sectionTestDownloader!, CATALYST_TEST_FIXTURE_URL:fixtureUrl, CATALYST_TEST_FIXTURE_INFO:infoJson,
+      CATALYST_TEST_FIXTURE_CA:ca, CATALYST_TEST_FIXTURE_TRACE:trace,
+      CODEX_VIDEO_PROVIDER:"stepfun", STEPFUN_BASE_URL:"https://provider.fixture/step_plan/v1", STEPFUN_API_KEY:"synthetic-fixture",
+    };
+    const connectFixture = (extra: Record<string,string> = {}) => connect(join(directory,"sessions"),"index",{
+      hook, compiled:true,
+      compiledEntry:process.env.CATALYST_TEST_SECTION_DFSC === "1" ? "plugins/catalyst/runtime/dist/index.js" : undefined,
+      env:{...env,...extra},
+    });
+    async function calls() {
+      return (await fs.readFile(trace,"utf8")).trim().split("\n").map(line=>JSON.parse(line) as {
+        kind: string; section?: string; caOrigin?: string; exit?: number; tlsFailure?: boolean; blockedFile?: boolean; ids?: string[];
+      });
+    }
+    const request = {url:"https://www.bilibili.com/video/BV1DTxXzUEvW/", question:"Describe the synthetic source",
+      language:"en", start_seconds:10, end_seconds:130, timeout_seconds:25, include_comments:false};
+    client = await connectFixture({CATALYST_TEST_FAIL_SECTION:"*130-250"});
+    const ordinary = researchResultSchema.parse((await client.callTool({name:"analyze_video_url",arguments:{...request,mode:"language"}})).structuredContent);
+    assert.equal(ordinary.status,"complete",JSON.stringify(ordinary.errors));
+    assert.deepEqual(ordinary.evidence.filter(e=>e.kind==="asr").map(e=>e.time_range),[windows[0]]);
+    assert.deepEqual(ordinary.evidence.filter(e=>e.kind==="multimodal" || e.kind==="visual"),[]);
+    assert.deepEqual(await fs.readdir(work), []);
+    const long = {...request,mode:"multimodal",segment_seconds:120,max_detail_windows:0,window_timeout_seconds:15};
+    const partial = longVideoResultSchema.parse((await client.callTool({name:"analyze_long_video_url",arguments:{...long,end_seconds:370}})).structuredContent);
+    assert.equal(partial.status,"partial",JSON.stringify(partial.errors.map(e=>({code:e.code,stage:e.stage,blockedFile:/not on whitelist/.test(e.message),message:e.message}))));
+    assert.deepEqual(partial.segments.map(s=>s.status),["complete","failed","complete"]);
+    assert.deepEqual(partial.coverage.unreviewed,[windows[1]]);
+    assert.deepEqual(partial.errors.map(({code,stage})=>({code,stage})),[{code:"ACQUISITION_FAILED",stage:"overview:2/overview_acquire"}]);
+    assert.ok(partial.session);
+    assert.deepEqual(await fs.readdir(work), []);
+    const before = await calls();
+    assert.deepEqual(before.filter(e=>e.kind==="ordinary").map(e=>e.exit),[0]);
+    assert.deepEqual(before.filter(e=>e.kind==="section"&&e.exit===0).map(e=>e.section),["*10-130","*250-370"]);
+    assert.deepEqual(before.filter(e=>e.blockedFile).map(e=>e.section),["*10-130","*250-370"]);
+    assert.equal(before.filter(e=>e.kind==="asr").length,3);
+    assert.equal(before.filter(e=>e.kind==="vision").length,2);
+    t.diagnostic("ordinary ASR covered 10–130 s; FFmpeg section exit 1 (file whitelist) recovered on both successful intervals");
+    await client.close();
+    client = await connectFixture();
+    const result = longVideoResultSchema.parse((await client.callTool({name:"resume_long_video_research",arguments:{
+      session_id:partial.session.id,timeout_seconds:25,window_timeout_seconds:15,
+    }})).structuredContent);
+    assert.equal(result.status,"complete",JSON.stringify(result.errors));
+    assert.deepEqual(result.coverage.overview,windows);
+    assert.deepEqual(result.coverage.unreviewed,[]);
+    assert.equal(result.session?.reused_segments,2);
+    assert.equal(result.session?.processed_segments,1);
+    assert.deepEqual([result.segments[0],result.segments[2]], [partial.segments[0],partial.segments[2]]);
+    for(const kind of ["asr","multimodal"]) {
+      const evidence = result.evidence.filter(e=>e.kind===kind);
+      assert.deepEqual(evidence.map(e=>e.time_range).sort((a,b)=>a!.start_seconds-b!.start_seconds),windows);
+      assert.ok(evidence.every(e=>e.precision==="requested_window"));
+    }
+    const extra = (await calls()).slice(before.length);
+    assert.deepEqual(extra.filter(e=>e.kind==="section").map(e=>[e.section,e.exit]),[["*130-250",1],["*130-250",0]]);
+    assert.deepEqual(extra.filter(e=>e.kind==="asr"||e.kind==="vision").map(e=>e.kind),["asr","vision"]);
+    assert.deepEqual(extra.filter(e=>e.kind==="synthesis").flatMap(e=>e.ids ?? []).sort(),
+      ["overview:1:asr","overview:1:source","overview:2:asr","overview:2:source","overview:3:asr","overview:3:source"]);
+    assert.deepEqual(await fs.readdir(work), []);
+    async function assertCaListenersClosed(events: Awaited<ReturnType<typeof calls>>) {
+      const urls = events.flatMap(event => event.caOrigin ?? []);
+      assert.ok(urls.length);
+      for (const url of urls) {
+        await assert.rejects(fetch(url, { signal: AbortSignal.timeout(1000) }),
+          (error: Error) => (error.cause as NodeJS.ErrnoException | undefined)?.code === "ECONNREFUSED");
+      }
+    }
+    await assertCaListenersClosed([...before,...extra]);
+    t.diagnostic("fresh MCP process retried only 130–250 s, issued one ASR call and one visual analysis, and synthesized all three windows");
+    await client.close();
+    client = await connectFixture({NODE_EXTRA_CA_CERTS:""});
+    const untrusted = longVideoResultSchema.parse((await client.callTool({name:"analyze_long_video_url",arguments:long})).structuredContent);
+    assert.equal(untrusted.status,"unavailable");
+    assert.deepEqual(untrusted.coverage.unreviewed,[windows[0]]);
+    assert.ok(untrusted.errors.some(e=>e.stage==="overview:1/overview_acquire"));
+    const lastCalls = (await calls()).slice(before.length+extra.length);
+    assert.ok(lastCalls.some(e=>e.tlsFailure));
+    assert.ok(lastCalls.filter(e=>e.kind==="section").every(e=>e.exit===1));
+    assert.ok(lastCalls.every(e=>!["asr","vision","synthesis"].includes(e.kind)));
+    await assertCaListenersClosed(lastCalls);
+    assert.deepEqual(await fs.readdir(work), []);
+    t.diagnostic("FFmpeg rejected the untrusted certificate and left the window uncovered");
+  } finally {
+    await client?.close();
+    if (server) {
+      server.closeAllConnections();
+      await new Promise<void>(resolve=>server!.close(()=>resolve()));
+    }
+    await fs.rm(directory,{recursive:true,force:true});
   }
 });
