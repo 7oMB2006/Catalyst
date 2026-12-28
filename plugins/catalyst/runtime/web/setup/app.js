@@ -249,7 +249,11 @@ function renderRouting(routing) {
       unavailable.disabled = true;
       select.add(unavailable);
     }
-    select.value = saved ? `dfsc:${saved}` : independentCapabilities.includes(id) ? "independent" : "";
+    const suggestAsr = id === "model.asr" && mode === "unconfigured"
+      && account?.channel === "plan" && account.region === "cn"
+      && !Object.keys(models).length && !independentCapabilities.length && choices.includes("stepaudio-3-asr");
+    select.value = saved ? `dfsc:${saved}` : independentCapabilities.includes(id) ? "independent"
+      : suggestAsr ? "dfsc:stepaudio-3-asr" : "";
     label.append(select);
     return label;
   }));

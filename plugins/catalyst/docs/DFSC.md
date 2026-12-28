@@ -2,7 +2,7 @@
 
 ## 这是什么
 
-Catalyst 是跨平台来源研究 MCP。`0.1.0-preview.5` 带 Catalyst 本体和[原 WebUI](WEBUI.md)。工作台内的完整托管设置与路由编辑需要 DFSC #320 的能力。正式 DFSC `v1.0.5` 无托管入口，继续在插件中心配置独立 MCP 和模型来源。
+Catalyst 是跨平台来源研究 MCP。`0.1.0-preview.5.1` 带 Catalyst 本体和[原 WebUI](WEBUI.md)。工作台内的完整托管设置与路由编辑需要 DFSC #320 的能力。正式 DFSC `v1.0.5` 无托管入口，继续在插件中心配置独立 MCP 和模型来源。
 
 旧版 `0.1.0-preview.1` 需要外部 Catalyst，并且不声明 Broker 和 WebUI。
 

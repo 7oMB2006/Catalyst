@@ -1,6 +1,6 @@
 # Catalyst for DFSC
 
-Catalyst 的 DFSC 插件 `0.1.0-preview.5` 内含 Catalyst 本体、原 WebUI、研究技能和 `/catalyst`。
+Catalyst 的 DFSC 插件 `0.1.0-preview.5.1` 内含 Catalyst 本体、原 WebUI、研究技能和 `/catalyst`。
 
 右栏工作台需要 DFSC 托管 `webui`、`local-ticket-v1` 和前端 SDK。工作台内的模型路由编辑需要 DFSC #320 的 `catalyst-settings-v1`；旧托管宿主按其设置适配能力提供独立设置或只读页面。正式 DFSC `v1.0.5` 无托管入口，独立设置及模型来源仍在插件中心配置，研究工具在 MCP 中可用。本版保留 preview.4 在旧设置绑定撤销后仍能打开工作台的修复。
 

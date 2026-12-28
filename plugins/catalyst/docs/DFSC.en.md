@@ -2,7 +2,7 @@
 
 ## What this is
 
-Catalyst is a cross-platform source-research MCP. `0.1.0-preview.5` bundles Catalyst and its original [WebUI](WEBUI.md). Full managed settings and route editing in the workbench require the capabilities in DFSC PR #320. Published DFSC `v1.0.5` has no managed WebUI; use the plugin center to configure independent MCP settings and model sources.
+Catalyst is a cross-platform source-research MCP. `0.1.0-preview.5.1` bundles Catalyst and its original [WebUI](WEBUI.md). Full managed settings and route editing in the workbench require the capabilities in DFSC PR #320. Published DFSC `v1.0.5` has no managed WebUI; use the plugin center to configure independent MCP settings and model sources.
 
 The previous `0.1.0-preview.1` required a separate Catalyst checkout and did not declare Broker or WebUI support.
 
