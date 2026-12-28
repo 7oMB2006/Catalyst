@@ -598,3 +598,40 @@ test("invalid interval and nonfinite budgets are rejected before resolving sourc
     assert.ok(["INVALID_REQUEST", "INVALID_WINDOW"].includes(result.errors[0].code));
   }
 });
+
+test("a multimodal preparation timeout leaves its window uncovered and disposes both owned resources", { timeout: 5000 }, async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  const { deps, calls } = fixture(source(1800));
+  let announcePrepare!: () => void;
+  let releasePrepared!: () => void;
+  const prepareStarted = new Promise<void>((resolve) => { announcePrepare = resolve; });
+  const prepare = deps.prepareWindow;
+  const pending = researchLongVideo({ ...REQUEST, mode: "multimodal", windowTimeoutSeconds: 15 }, {
+    ...deps,
+    prepareWindow: async (...args) => {
+      const prepared = await prepare(...args);
+      if (calls.acquisitions.length !== 2) return prepared;
+      return new Promise((resolve) => {
+        releasePrepared = () => resolve(prepared);
+        announcePrepare();
+      });
+    },
+  });
+  await prepareStarted;
+  t.mock.timers.tick(15_000);
+  const result = await pending;
+  assert.deepEqual(result.errors.map(({code,stage}) => ({code,stage})), [
+    {code:"TIMEOUT",stage:"overview:2/overview_prepare"},
+  ]);
+  assert.deepEqual(result.coverage.unreviewed, [{start_seconds:600,end_seconds:1200}]);
+  assert.equal(calls.media.length, 2);
+  for (const kind of ["asr", "multimodal"]) {
+    assert.deepEqual(result.evidence.filter(item => item.kind === kind).map(item => item.time_range), [
+      {start_seconds:0,end_seconds:600}, {start_seconds:1200,end_seconds:1800},
+    ]);
+  }
+  assert.equal(calls.created.length - calls.disposed.length, 1, "only the pending preparation is still owned by its promise");
+  releasePrepared();
+  await setImmediate();
+  assertAllDisposed(calls);
+});
