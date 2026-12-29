@@ -13,6 +13,7 @@
     "managedEntry": "dist/catalyst-webui.mjs",
     "host": {
       "version": 1,
+      "bindings": true,
       "permissions": ["account.models", "agent.frontend", "agent.task"]
     }
   },

@@ -8,8 +8,8 @@ import {
   normalizeProviderBaseUrl,
   requestConfigReload,
   serializeNetscapeCookies
-} from "../chunk-IIMKEEBR.js";
-import "../chunk-HBPME6QH.js";
+} from "../chunk-27HGIGN7.js";
+import "../chunk-TD5MC7CU.js";
 import {
   require_main
 } from "../chunk-LF7BDYGK.js";
@@ -456,7 +456,7 @@ if (invokedPath && import.meta.url === pathToFileURL(path3.resolve(invokedPath))
 // src/setup/platform-auth.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
 import { promises as fs } from "node:fs";
-import { homedir as homedir2 } from "node:os";
+import { homedir as homedir2, userInfo } from "node:os";
 import path4 from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
@@ -464,15 +464,68 @@ var PLATFORMS = {
   bilibili: { prefix: "BILIBILI", site: "bilibili.com", login: "https://passport.bilibili.com/login", check: "https://api.bilibili.com/x/web-interface/nav", session: "SESSDATA" },
   xiaohongshu: { prefix: "XIAOHONGSHU", site: "xiaohongshu.com", login: "https://www.xiaohongshu.com/login", check: "https://edith.xiaohongshu.com/api/sns/web/v2/user/me", session: "web_session" }
 };
+function userHome() {
+  try {
+    return userInfo().homedir || homedir2();
+  } catch {
+    return homedir2();
+  }
+}
+function windowsBrowserCandidates(env, home, preferred) {
+  const root = env.SystemRoot ? path4.win32.dirname(env.SystemRoot) : "C:\\";
+  const programFiles = [env.ProgramFiles, env["ProgramFiles(x86)"], path4.win32.join(root, "Program Files"), path4.win32.join(root, "Program Files (x86)")].filter((value) => Boolean(value));
+  const localAppData = env.LOCALAPPDATA || path4.win32.join(home, "AppData", "Local");
+  const chrome = [
+    ...programFiles.map((directory) => path4.win32.join(directory, "Google", "Chrome", "Application", "chrome.exe")),
+    path4.win32.join(localAppData, "Google", "Chrome", "Application", "chrome.exe")
+  ];
+  const edge = [
+    ...programFiles.map((directory) => path4.win32.join(directory, "Microsoft", "Edge", "Application", "msedge.exe")),
+    path4.win32.join(localAppData, "Microsoft", "Edge", "Application", "msedge.exe")
+  ];
+  return [...new Set(preferred === "msedge" ? [...edge, ...chrome] : [...chrome, ...edge])];
+}
+function loginBrowserEnvironment(env, home) {
+  if (process.platform !== "win32") return env;
+  return {
+    ...env,
+    HOME: home,
+    USERPROFILE: home,
+    LOCALAPPDATA: env.LOCALAPPDATA || path4.win32.join(home, "AppData", "Local"),
+    APPDATA: env.APPDATA || path4.win32.join(home, "AppData", "Roaming")
+  };
+}
 async function openWindow(platform, preferred, signal) {
   const target = PLATFORMS[platform];
+  const home = userHome();
+  const launchEnvironment = loginBrowserEnvironment(process.env, home);
+  const candidates = process.platform === "win32" ? await Promise.all(windowsBrowserCandidates(process.env, home, preferred).map(async (executablePath) => ({
+    executablePath,
+    available: await fs.access(executablePath).then(() => true, () => false)
+  }))) : [];
   let browser;
-  for (const channel of /* @__PURE__ */ new Set([preferred || "chrome", "chrome", "msedge"])) {
+  for (const candidate of candidates) {
     signal.throwIfAborted();
+    if (!candidate.available) continue;
     try {
-      browser = await chromium.launch({ channel, headless: false, timeout: 8e3 });
+      browser = await chromium.launch({ executablePath: candidate.executablePath, headless: false, timeout: 8e3, env: launchEnvironment });
       break;
     } catch {
+    }
+  }
+  if (!browser) {
+    for (const channel of /* @__PURE__ */ new Set([preferred || "chrome", "chrome", "msedge"])) {
+      signal.throwIfAborted();
+      try {
+        browser = await chromium.launch({
+          channel,
+          headless: false,
+          timeout: 8e3,
+          ...process.platform === "win32" ? { env: launchEnvironment } : {}
+        });
+        break;
+      } catch {
+      }
     }
   }
   if (!browser) throw new Error("No supported local browser.");
@@ -643,6 +696,10 @@ var staticFiles = {
   "style.css": "text/css; charset=utf-8",
   "icons/gemini.png": "image/png",
   "icons/stepfun.png": "image/png",
+  "icons/dfsc.png": "image/png",
+  "icons/catalyst.png": "image/png",
+  "icons/bilibili.png": "image/png",
+  "icons/xiaohongshu.png": "image/png",
   "icons/custom.svg": "image/svg+xml",
   "icons/codex.png": "image/png",
   "icons/claude-code.png": "image/png"
@@ -847,9 +904,9 @@ function dfscConfiguration(request, environment, options = {}) {
     async read() {
       const data = await run();
       return {
-        revision: data.revision,
+        revision: data.routing ? `${data.revision}:${data.routing.revision}` : data.revision,
         overrides: [],
-        readOnly: options.readOnly,
+        readOnly: options.readOnly || data.writable === false,
         values: {
           ...Object.fromEntries(Object.entries(fields2).map(([name, id]) => [name, data.values[id] ?? ""])),
           BILIBILI_COOKIES_FROM_BROWSER: "",
@@ -862,7 +919,8 @@ function dfscConfiguration(request, environment, options = {}) {
     async save(revision, changes) {
       if (typeof revision !== "string" || !object(changes)) throw new SetupError(400, "Send a configuration revision and settings.");
       const current = await run();
-      if (current.revision !== revision) throw new SetupError(409, "\u63D2\u4EF6\u8BBE\u7F6E\u5DF2\u66F4\u6539\u3002\u8BF7\u5237\u65B0\u540E\u91CD\u65B0\u63D0\u4EA4\u3002");
+      const expected = current.routing ? `${current.revision}:${current.routing.revision}` : current.revision;
+      if (expected !== revision || current.writable === false) throw new SetupError(409, "\u63D2\u4EF6\u8BBE\u7F6E\u5DF2\u66F4\u6539\u3002\u8BF7\u5237\u65B0\u540E\u91CD\u65B0\u63D0\u4EA4\u3002");
       const values = {};
       const secrets2 = {};
       for (const [name, value] of Object.entries(changes)) {
@@ -893,7 +951,13 @@ function dfscConfiguration(request, environment, options = {}) {
           throw new SetupError(422, "\u8BF7\u586B\u5199\u6709\u6548\u7684\u63A5\u53E3\u5730\u5740\u3002");
         }
       }
-      return (await run({ revision, values, secrets: secrets2 })).revision;
+      const saved = await run({
+        revision: current.revision,
+        values,
+        secrets: secrets2,
+        ...current.routing && { selection: current.routing.revision }
+      });
+      return saved.routing ? `${saved.revision}:${saved.routing.revision}` : saved.revision;
     }
   };
 }

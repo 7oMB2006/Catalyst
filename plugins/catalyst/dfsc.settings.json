@@ -6,20 +6,20 @@
       "id": "runtime",
       "title": "Catalyst 运行时 / Catalyst Runtime",
       "fields": [
-        { "id": "runtime_directory", "label": "Catalyst 运行时覆盖 / Catalyst Runtime Override", "type": "path", "selection": "directory", "help": "preview.2 已内置 runtime，无需下载或填写。仅在需要复用本机同版、已构建的 Catalyst 时填写此路径；否则留空即可。" }
+        { "id": "runtime_directory", "label": "Catalyst 运行时覆盖 / Catalyst Runtime Override", "type": "path", "selection": "directory", "help": "preview.6 已内置 runtime，无需下载或填写。仅在需要复用本机同版、已构建的 Catalyst 时填写此路径；否则留空即可。" }
       ]
     },
     {
       "id": "provider",
-      "title": "模型连接 / Model Connection",
+      "title": "Catalyst 原生配置 / Catalyst Native MCP Settings",
       "fields": [
-        { "id": "provider", "label": "提供商 / Provider", "type": "enum", "required": true, "default": "stepfun", "options": [
+        { "id": "provider", "label": "独立服务类型 / Provider", "type": "enum", "required": true, "default": "stepfun", "help": "仅在 DFSC 模型来源选择「独立配置」时生效；Broker 模式不读取这里的 Provider、Key 或模型。", "options": [
           { "value": "stepfun", "label": "StepFun" },
           { "value": "gemini", "label": "Gemini" },
           { "value": "custom", "label": "OpenAI Compatible" }
         ] },
-        { "id": "stepfun_base_url", "label": "StepFun 接口地址 / StepFun Endpoint", "type": "text", "default": "https://api.stepfun.com/v1", "maxLength": 512, "help": "StepFun 官方 API 或 Step Plan 地址；Gemini 与 Custom 模式忽略。" },
-        { "id": "stepfun_api_key", "label": "StepFun API Key", "type": "secret", "help": "StepFun 模式必填；保存后不可回读。" },
+        { "id": "stepfun_base_url", "label": "StepFun 接口地址 / StepFun Endpoint", "type": "text", "default": "https://api.stepfun.com/v1", "maxLength": 512, "help": "Catalyst 直连地址预设，不使用 DFSC Broker 额度；Gemini 与 Custom 模式忽略。" },
+        { "id": "stepfun_api_key", "label": "StepFun API Key", "type": "secret", "help": "仅用于 Catalyst 直连，不使用 DFSC Step Plan 或 Broker 账户；保存后不可回读。" },
         { "id": "stepfun_video_model", "label": "StepFun 读取模型 / Reader Model", "type": "text", "default": "step-3.7-flash", "maxLength": 160 },
         { "id": "stepfun_asr_model", "label": "StepFun 转写模型 / ASR Model", "type": "text", "default": "stepaudio-2.5-asr", "maxLength": 160 },
         { "id": "asr_language", "label": "默认转写语言 / ASR Language", "type": "text", "default": "zh", "maxLength": 20, "help": "请求未指定语言时使用，例如 zh 或 en。" },

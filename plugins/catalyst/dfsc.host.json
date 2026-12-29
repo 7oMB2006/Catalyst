@@ -4,5 +4,15 @@
   "consumer": { "kind": "mcp-stdio", "server": "research" },
   "capabilities": ["model.text", "model.image", "model.video", "model.asr"],
   "independentCapabilities": ["model.text", "model.image", "model.video", "model.asr"],
-  "independentTools": true
+  "independentTools": true,
+  "routing": {
+    "version": 1,
+    "groups": [{
+      "id": "core",
+      "required": ["model.text", "model.image", "model.video", "model.asr"],
+      "optional": [],
+      "sources": ["host", "independent"],
+      "sameAccount": true
+    }]
+  }
 }

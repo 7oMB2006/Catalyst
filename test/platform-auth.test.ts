@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import { parse } from "dotenv";
-import { PlatformAuthManager, confirmedLogin } from "../src/setup/platform-auth.js";
+import { PlatformAuthManager, confirmedLogin, loginBrowserEnvironment, windowsBrowserCandidates } from "../src/setup/platform-auth.js";
 
 async function until(predicate: () => boolean | Promise<boolean>) {
   const deadline = Date.now() + 4_000;
@@ -17,6 +17,30 @@ async function until(predicate: () => boolean | Promise<boolean>) {
 function cookie(domain: string, name: string, value: string) {
   return { domain, name, value, path: "/", expires: -1, httpOnly: true, secure: true };
 }
+
+test("Windows browser candidates survive a DFSC-filtered environment", () => {
+  const env = { SystemRoot: "D:\\Windows" };
+  const home = "C:\\Users\\fixture";
+  const candidates = windowsBrowserCandidates(env, home);
+  assert.ok(candidates.includes("D:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"));
+  assert.ok(candidates.includes("D:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"));
+  assert.ok(candidates.includes("C:\\Users\\fixture\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe"));
+  assert.equal(new Set(candidates).size, candidates.length);
+  assert.equal(windowsBrowserCandidates(env, home, "msedge")[0], "D:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe");
+});
+
+test("login browser environment restores user directories without changing the host process", () => {
+  const filtered = { SystemRoot: "D:\\Windows", PATH: "fixture-path" };
+  const home = "C:\\Users\\fixture";
+  if (process.platform === "win32") {
+    const environment = loginBrowserEnvironment(filtered, home);
+    assert.equal(environment.HOME, home);
+    assert.equal(environment.USERPROFILE, home);
+    assert.equal(environment.LOCALAPPDATA, "C:\\Users\\fixture\\AppData\\Local");
+    assert.equal(environment.APPDATA, "C:\\Users\\fixture\\AppData\\Roaming");
+    assert.deepEqual(filtered, { SystemRoot: "D:\\Windows", PATH: "fixture-path" });
+  } else assert.equal(loginBrowserEnvironment(filtered, home), filtered);
+});
 
 test("platform confirmation rejects guest, expired, malformed and rejected responses", () => {
   assert.ok(confirmedLogin("bilibili", { code: 0, data: { isLogin: true } }));

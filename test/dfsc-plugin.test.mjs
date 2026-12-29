@@ -98,7 +98,7 @@ test("Catalyst DFSC resource manifests and package boundaries are valid", async 
   const presentation = JSON.parse(await fs.readFile(join(plugin, "dfsc.plugin.json"), "utf8"));
   const settings = JSON.parse(await fs.readFile(join(plugin, "dfsc.settings.json"), "utf8"));
   assert.equal(manifest.id, "catalyst");
-  assert.equal(manifest.version, "0.1.0-preview.4");
+  assert.equal(manifest.version, "0.1.0-preview.6");
   assert.equal(manifest.mcpServers.research.command, "node");
   assert.deepEqual(manifest.mcpServers.research.args, ["server/start.mjs"]);
   assert.equal(manifest.mcpServers.research.startup_timeout_sec, 120);
@@ -111,9 +111,10 @@ test("Catalyst DFSC resource manifests and package boundaries are valid", async 
   assert.deepEqual(settings.consumer, { kind: "json-file-v1", server: "research" });
   assert.equal(presentation.webui.auth, "local-ticket-v1");
   assert.equal(presentation.webui.settingsFields, undefined);
-  assert.deepEqual(presentation.webui.host, { version: 1, permissions: ["account.models", "agent.frontend", "agent.task"] });
+  assert.deepEqual(presentation.webui.host, { version: 1, bindings: true, permissions: ["account.models", "agent.frontend", "agent.task"] });
   await fs.access(join(plugin, presentation.webui.managedEntry));
   await fs.access(join(plugin, presentation.webui.guide));
+  assert.equal(settings.groups.find((group) => group.id === "provider").title, "Catalyst 原生配置 / Catalyst Native MCP Settings");
   assert.equal(settings.groups.flatMap((group) => group.fields).some((field) => field.id === "runtime_directory" && field.required), false);
   await fs.access(join(plugin, "skills", "catalyst-research", "SKILL.md"));
   await fs.access(join(plugin, "commands", "catalyst.md"));
@@ -123,6 +124,8 @@ test("Catalyst DFSC resource manifests and package boundaries are valid", async 
   assert.equal(host.consumer.server, settings.consumer.server);
   assert.deepEqual(host.capabilities, ["model.text", "model.image", "model.video", "model.asr"]);
   assert.deepEqual(host.independentCapabilities, host.capabilities);
+  assert.equal(host.independentTools, true);
+  assert.deepEqual(host.routing.groups[0].required, host.capabilities);
   const packageVersion = JSON.parse(await fs.readFile(join(root, "package.json"), "utf8")).version;
   const runtimeVersion = JSON.parse(await fs.readFile(join(plugin, "runtime", "package.json"), "utf8")).version;
   assert.equal(runtimeVersion, packageVersion);

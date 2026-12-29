@@ -44,7 +44,7 @@ process.once("message", async init => {
       }
       return environment;
     };
-    const configuration = init.settings === "independent-settings-v1"
+    const configuration = ["catalyst-settings-v1", "independent-settings-v1"].includes(init.settings)
       ? undefined : dfscReaderConfiguration(readSettings, environment);
     const { close: cleanup } = await startDfscSetup({
       port, profile, instance: init.instance, key: init.key, entry, environment, configuration,

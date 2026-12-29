@@ -24,7 +24,9 @@ var stale = () => Object.assign(new Error("The DFSC model selection changed. Res
 });
 async function currentContext(host, context) {
   const current = await host.context({ signal: context?.signal });
-  if (!routing || current.revision !== routing.revision) throw stale();
+  if (!routing || routing.host !== host || !/^[a-f0-9]{64}$/u.test(current.revision)) throw stale();
+  routing.leaseRevision ??= current.revision;
+  if (current.revision !== routing.leaseRevision) throw stale();
   return current;
 }
 async function assertDfscCapabilities(capabilities, context) {

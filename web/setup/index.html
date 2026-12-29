@@ -29,11 +29,39 @@
       <strong>已内置 Catalyst runtime</strong>
       <p>无需手动下载或选择本体，DFSC 会自动启动 MCP。只有需要复用本机同版本、已构建的 Catalyst 时，才在 DFSC 插件配置中填写 <code>runtime_directory</code>；否则留空即可。</p>
     </aside>
+    <section id="model-mode-panel" class="panel model-mode-panel" aria-labelledby="model-mode-heading" hidden>
+      <header class="panel-title">
+        <div class="mode-title-row"><h2 id="model-mode-heading">模型模式</h2><span class="mode-preview-badge" id="binding-state">读取中</span></div>
+        <p>文本、图片、视频和语音识别共用一种来源。工具和平台登录独立配置。</p>
+      </header>
+      <div class="mode-cards" role="group" aria-label="选择模型模式">
+        <button type="button" class="mode-card mode-card--broker is-active" data-mode-view="broker" aria-pressed="true">
+          <span class="mode-card-icon broker" aria-hidden="true"><img src="./icons/dfsc.png" alt="" width="34" height="34"></span>
+          <span class="mode-card-copy"><strong>DFSC Broker</strong><small>使用 DFSC 登录的官方账户和额度，无需填写 Key。</small></span>
+          <span class="mode-card-badge">推荐</span>
+        </button>
+        <button type="button" class="mode-card mode-card--native" data-mode-view="native" aria-pressed="false">
+          <span class="mode-card-icon native" aria-hidden="true"><img src="./icons/catalyst.png" alt="" width="36" height="36"></span>
+          <span class="mode-card-copy"><strong>Catalyst 原生配置</strong><small>使用你配置的 Provider Key 和额度，适用于所有 MCP 宿主。</small></span>
+        </button>
+      </div>
+      <div id="broker-mode-details" class="mode-details">
+        <div class="mode-details-heading"><strong>DFSC Broker 配置</strong><span>由 DFSC 宿主管理</span></div>
+        <div class="broker-model-row"><span>账户模型</span><strong id="mode-broker-models">尚未读取</strong></div>
+        <div id="binding-models"></div>
+        <p>Broker 使用 DFSC 官方账户，调用需单独授权。</p>
+      </div>
+      <div class="dfsc-agent-actions">
+        <button type="button" id="apply-binding" disabled>保存模型来源</button>
+        <button type="button" id="reload-binding">重新读取</button>
+        <output id="binding-result" role="status"></output>
+      </div>
+    </section>
     <noscript>请启用 JavaScript 使用本地设置页。</noscript>
     <div class="platform-grid">
       <section class="panel auth-card" data-auth-platform="bilibili" aria-labelledby="bilibili-auth-heading">
         <header class="auth-row">
-          <span class="auth-brand" aria-hidden="true">B</span><h2 id="bilibili-auth-heading">B 站</h2>
+          <span class="auth-brand" aria-hidden="true"><img src="./icons/bilibili.png" alt=""></span><h2 id="bilibili-auth-heading">B 站</h2>
           <span class="auth-state" data-auth-state>正在读取</span>
         </header>
         <p class="auth-description">用于读取需要登录的 B 站视频和字幕。</p>
@@ -57,7 +85,7 @@
       </section>
       <section class="panel auth-card" data-auth-platform="xiaohongshu" aria-labelledby="xiaohongshu-auth-heading">
         <header class="auth-row">
-          <span class="auth-brand" aria-hidden="true">红</span><h2 id="xiaohongshu-auth-heading">小红书</h2>
+          <span class="auth-brand" aria-hidden="true"><img src="./icons/xiaohongshu.png" alt=""></span><h2 id="xiaohongshu-auth-heading">小红书</h2>
           <span class="auth-state" data-auth-state>正在读取</span>
         </header>
         <p class="auth-description">用于读取需要登录的小红书图文和视频。</p>
@@ -81,7 +109,7 @@
       </section>
     </div>
     <div class="workspace">
-      <section class="panel settings-panel" aria-labelledby="settings-heading">
+      <section id="native-settings-panel" class="panel settings-panel" aria-labelledby="settings-heading">
         <header class="panel-title">
           <h2 id="settings-heading">模型配置</h2>
           <p id="model-source-description">选择 Catalyst 读取视频、图文和音频时使用的模型服务。</p>
@@ -100,7 +128,7 @@
                 <input type="radio" name="CODEX_VIDEO_PROVIDER" value="stepfun" required>
                 <img class="provider-icon" src="./icons/stepfun.png" width="24" height="24" alt="">
                 <strong>StepFun</strong>
-                <span class="provider-note">阶跃星辰 · 独立转写模型</span>
+                <span class="provider-note">阶跃星辰 · 直连与转写</span>
               </label>
               <label class="provider-option">
                 <input type="radio" name="CODEX_VIDEO_PROVIDER" value="custom" required>
@@ -109,7 +137,7 @@
                 <span class="provider-note">OpenAI 兼容接口</span>
               </label>
             </fieldset>
-            <p id="provider-prompt" class="provider-prompt">选择模型服务后，可以填写模型 ID 和 API Key。</p>
+            <p id="provider-prompt" class="provider-prompt">选择独立服务后，可以填写直连地址、模型 ID 和 API Key。</p>
             <div id="gemini-fields" class="field-grid" hidden>
               <label class="field">API Key <small id="gemini-key"></small><input name="GEMINI_API_KEY" type="password" autocomplete="new-password" spellcheck="false"></label>
               <label class="field">模型 ID<input name="GEMINI_VIDEO_MODEL" placeholder="gemini-3.5-flash-lite" spellcheck="false"></label>

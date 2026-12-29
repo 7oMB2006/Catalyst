@@ -16,6 +16,7 @@ test("mixed routes keep an independently configured text model separate from Bro
   const old = Object.fromEntries(Object.keys(environment).map(key => [key, process.env[key]]));
   Object.assign(process.env, environment);
   let direct = 0, broker = 0;
+  let lease = "c".repeat(64);
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     direct++;
     assert.equal(url, `${environment.CUSTOM_BASE_URL}/chat/completions`);
@@ -27,9 +28,10 @@ test("mixed routes keep an independently configured text model separate from Bro
     await writeFile(wav, "fixture");
     installDfscModelRouting({ revision: "b".repeat(64), host: {
       mode: "follow", independentCapabilities: ["model.text"],
-      async context() { return { revision: "b".repeat(64), capabilities: [{ id: "model.asr", available: true }] }; },
+      async context() { return { revision: lease, capabilities: [{ id: "model.asr", available: true }] }; },
       async invoke(payload) {
         broker++;
+        assert.equal(payload.revision, lease);
         assert.equal(payload.capability, "model.asr");
         assert.ok(!JSON.stringify(payload).includes(environment.CUSTOM_API_KEY));
         return { text: "broker" };
@@ -37,6 +39,8 @@ test("mixed routes keep an independently configured text model separate from Bro
     } });
     assert.equal(await analyzeTextWithProvider("hello"), "independent");
     assert.equal(await transcribeAudioWithProvider(wav), "broker");
+    lease = "d".repeat(64);
+    await assert.rejects(transcribeAudioWithProvider(wav), { code: "STALE_CONTEXT" });
     assert.deepEqual([direct, broker], [1, 1]);
   } finally {
     for (const [key, value] of Object.entries(old)) {

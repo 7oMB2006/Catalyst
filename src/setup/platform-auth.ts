@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
@@ -39,13 +39,65 @@ interface AuthOptions {
 }
 interface Attempt { platform: AuthPlatform; controller: AbortController; finished: Promise<void> }
 
+function userHome(): string {
+  try { return userInfo().homedir || homedir(); }
+  catch { return homedir(); }
+}
+
+export function windowsBrowserCandidates(env: NodeJS.ProcessEnv, home: string, preferred?: string): string[] {
+  const root = env.SystemRoot ? path.win32.dirname(env.SystemRoot) : "C:\\";
+  const programFiles = [env.ProgramFiles, env["ProgramFiles(x86)"], path.win32.join(root, "Program Files"), path.win32.join(root, "Program Files (x86)")]
+    .filter((value): value is string => Boolean(value));
+  const localAppData = env.LOCALAPPDATA || path.win32.join(home, "AppData", "Local");
+  const chrome = [
+    ...programFiles.map(directory => path.win32.join(directory, "Google", "Chrome", "Application", "chrome.exe")),
+    path.win32.join(localAppData, "Google", "Chrome", "Application", "chrome.exe"),
+  ];
+  const edge = [
+    ...programFiles.map(directory => path.win32.join(directory, "Microsoft", "Edge", "Application", "msedge.exe")),
+    path.win32.join(localAppData, "Microsoft", "Edge", "Application", "msedge.exe"),
+  ];
+  return [...new Set(preferred === "msedge" ? [...edge, ...chrome] : [...chrome, ...edge])];
+}
+
+export function loginBrowserEnvironment(env: NodeJS.ProcessEnv, home: string): NodeJS.ProcessEnv {
+  if (process.platform !== "win32") return env;
+  return {
+    ...env,
+    HOME: home,
+    USERPROFILE: home,
+    LOCALAPPDATA: env.LOCALAPPDATA || path.win32.join(home, "AppData", "Local"),
+    APPDATA: env.APPDATA || path.win32.join(home, "AppData", "Roaming"),
+  };
+}
+
 async function openWindow(platform: AuthPlatform, preferred: string | undefined, signal: AbortSignal): Promise<LoginWindow> {
   const target = PLATFORMS[platform];
+  const home = userHome();
+  const launchEnvironment = loginBrowserEnvironment(process.env, home);
+  const candidates = process.platform === "win32"
+    ? await Promise.all(windowsBrowserCandidates(process.env, home, preferred).map(async executablePath => ({
+      executablePath, available: await fs.access(executablePath).then(() => true, () => false),
+    })))
+    : [];
   let browser;
-  for (const channel of new Set([preferred || "chrome", "chrome", "msedge"])) {
+  for (const candidate of candidates) {
     signal.throwIfAborted();
-    try { browser = await chromium.launch({ channel, headless: false, timeout: 8_000 }); break; }
-    catch { /* Try the next installed browser. */ }
+    if (!candidate.available) continue;
+    try {
+      browser = await chromium.launch({ executablePath: candidate.executablePath, headless: false, timeout: 8_000, env: launchEnvironment });
+      break;
+    } catch { /* Try the next installed browser. */ }
+  }
+  if (!browser) {
+    for (const channel of new Set([preferred || "chrome", "chrome", "msedge"])) {
+      signal.throwIfAborted();
+      try {
+        browser = await chromium.launch({ channel, headless: false, timeout: 8_000,
+          ...(process.platform === "win32" ? { env: launchEnvironment } : {}) });
+        break;
+      } catch { /* Try the next installed browser. */ }
+    }
   }
   if (!browser) throw new Error("No supported local browser.");
   const close = () => browser.close().catch(() => undefined);

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.0-preview.6
+
+- 修复 DFSC 托管 WebUI 一键登录找不到 Chrome/Edge，或浏览器启动后立即退出的问题。
+- Windows 登录窗口显式解析浏览器路径，并仅向浏览器进程补齐真实用户目录环境变量；仍使用独立临时会话，不读取日常浏览器登录态。
+- 保留 `preview.5.1` 的首次配置 ASR 预选：国内 Step Plan、未配置任何来源且宿主提供该模型时，语音识别预选 `stepaudio-3-asr`。
+- 版本递增到 `0.1.0-preview.6`，避免与社区 Market 已有的 `preview.5` 冲突。
+
+## 0.1.0-preview.5.1
+
+- 首次配置托管工作台时，国内 Step Plan 若已共享 `stepaudio-3-asr`，语音转写会预选该模型。保存前可更改或选择不使用；已有选择和独立服务不变，不继承 BVR 授权。
+
+## 0.1.0-preview.5
+
+- DFSC 模型来源改为全局互斥：DFSC Broker（默认推荐）或 Catalyst 原生配置，不再按能力混合。
+- 移除 `independentCapabilities` 与 `independentTools` 声明，宿主使用单来源模式。
+- Catalyst 设置区更名为「Catalyst 原生配置」，明确直连 Key 和模型不使用 DFSC Broker 额度。
+- WebUI 新增模型模式卡片与 Broker/原生配置预览，默认展示 Broker；实际调用来源仍由 DFSC 插件配置管理。
+- 模式卡片使用 DFSC 与 Catalyst 正式图标，并以不同配色和微交互区分两种来源。
+- WebUI 同步更新标题与说明，保留官方账户模型目录和 Agent 交接能力。
+
 ## 0.1.0-preview.4
 
 - 修复 DFSC 更新后旧 binding 仍处于撤销状态时，Catalyst WebUI 无法启动的问题。

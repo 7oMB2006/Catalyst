@@ -21,7 +21,8 @@ const keyFields = {
   CUSTOM_API_KEY: "custom_api_key",
 } as const;
 const object = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === "object" && !Array.isArray(value));
-interface Snapshot { revision: string; values: Record<string, string>; hasSecret: Record<string, boolean> }
+interface Snapshot { revision: string; values: Record<string, string>; hasSecret: Record<string, boolean>;
+  routing?: { revision: string }; writable?: boolean }
 type Request = (body?: unknown) => Promise<Snapshot>;
 
 export function dfscConfiguration(request: Request, environment: SetupConfiguration["environment"], options: { readOnly?: boolean } = {}): SetupConfiguration {
@@ -35,7 +36,8 @@ export function dfscConfiguration(request: Request, environment: SetupConfigurat
     async read() {
       const data = await run();
       return {
-        revision: data.revision, overrides: [], readOnly: options.readOnly,
+        revision: data.routing ? `${data.revision}:${data.routing.revision}` : data.revision,
+        overrides: [], readOnly: options.readOnly || data.writable === false,
         values: {
           ...Object.fromEntries(Object.entries(fields).map(([name, id]) => [name, data.values[id] ?? ""])),
           BILIBILI_COOKIES_FROM_BROWSER: "", XIAOHONGSHU_COOKIES_FROM_BROWSER: "",
@@ -47,7 +49,8 @@ export function dfscConfiguration(request: Request, environment: SetupConfigurat
     async save(revision, changes) {
       if (typeof revision !== "string" || !object(changes)) throw new SetupError(400, "Send a configuration revision and settings.");
       const current = await run();
-      if (current.revision !== revision) throw new SetupError(409, "插件设置已更改。请刷新后重新提交。");
+      const expected = current.routing ? `${current.revision}:${current.routing.revision}` : current.revision;
+      if (expected !== revision || current.writable === false) throw new SetupError(409, "插件设置已更改。请刷新后重新提交。");
       const values: Record<string, string> = {};
       const secrets: Record<string, { action: "replace"; value: string }> = {};
       for (const [name, value] of Object.entries(changes)) {
@@ -78,7 +81,9 @@ export function dfscConfiguration(request: Request, environment: SetupConfigurat
           throw new SetupError(422, "请填写有效的接口地址。");
         }
       }
-      return (await run({ revision, values, secrets })).revision;
+      const saved = await run({ revision: current.revision, values, secrets,
+        ...(current.routing && { selection: current.routing.revision }) });
+      return saved.routing ? `${saved.revision}:${saved.routing.revision}` : saved.revision;
     },
   };
 }

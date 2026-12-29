@@ -490,9 +490,28 @@ if (dfsc) {
   document.querySelector("#setup-title").textContent = "Catalyst 设置";
   document.querySelector("#setup-summary").textContent = "DFSC 插件配置";
   document.querySelector(".workspace").dataset.mode = "dfsc";
-  document.querySelector("#settings-heading").textContent = "独立模型连接";
-  document.querySelector("#model-source-description").textContent = "官方账户、模型来源和授权在 DFSC 的插件配置中管理。";
+  document.querySelector("#settings-heading").textContent = "Catalyst 原生配置";
+  document.querySelector("#model-source-description").textContent = "Catalyst 独立 MCP 的通用 Provider 配置。DFSC 中仅在选择「独立配置」时生效，不使用 Broker 额度。";
+  document.querySelector("#provider-prompt").textContent = "选择独立服务类型后，填写直连地址、模型和 API Key。";
   document.querySelector("#runtime-notice").hidden = false;
+  const modePanel = document.querySelector("#model-mode-panel");
+  const nativeSettingsPanel = document.querySelector("#native-settings-panel");
+  const brokerModeDetails = document.querySelector("#broker-mode-details");
+  const modeCards = [...document.querySelectorAll("[data-mode-view]")];
+  modePanel.hidden = false;
+  const setModeView = mode => {
+    const broker = mode === "broker";
+    for (const card of modeCards) {
+      const active = card.dataset.modeView === mode;
+      card.classList.toggle("is-active", active);
+      card.setAttribute("aria-pressed", String(active));
+    }
+    brokerModeDetails.hidden = !broker;
+    nativeSettingsPanel.hidden = broker;
+  };
+  for (const card of modeCards) card.addEventListener("click", () => setModeView(card.dataset.modeView));
+  window.addEventListener("catalyst-binding", event => setModeView(event.detail));
+  setModeView("broker");
   document.querySelector(".side").hidden = true;
   document.querySelector("#reload").hidden = true;
   const toolPaths = document.querySelector("#tool-paths");
@@ -510,7 +529,7 @@ if (dfsc) {
       if (!current) location.reload();
     }).catch(error => show(settingsStatus, error.message, "error"));
   });
-  window.addEventListener("focus", async () => {
+  const refreshConfiguration = async () => {
     if (!current || loading || editor.disabled || authActionPending || authPending.size
       || Object.values(current.platformAuth ?? {}).some(authActive)
       || Object.keys(changedValues()).length || authCards.some(card => Object.keys(changedValues(authForm(card))).length)) return;
@@ -522,7 +541,9 @@ if (dfsc) {
         && !Object.keys(changedValues()).length && !authCards.some(card => Object.keys(changedValues(authForm(card))).length)) fill(data);
     } catch (error) { show(settingsStatus, error.message, "error"); }
     finally { loading = false; }
-  });
+  };
+  window.addEventListener("focus", refreshConfiguration);
+  window.addEventListener("catalyst-settings-changed", refreshConfiguration);
 }
 drawTerrain();
 if (location.protocol === "file:") {

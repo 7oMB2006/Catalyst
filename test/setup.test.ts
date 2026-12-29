@@ -58,7 +58,7 @@ test("local setup saves shared settings without revealing keys or overwriting ne
     const pageResponse = await fetch(url);
     const page = await pageResponse.text();
     assert.match(pageResponse.headers.get("content-security-policy") ?? "", /\bimg-src 'self';/);
-    for (const name of ["gemini", "stepfun", "codex", "claude-code"]) {
+    for (const name of ["gemini", "stepfun", "codex", "claude-code", "bilibili", "xiaohongshu"]) {
       const icon = "icons/" + name + ".png";
       assert.ok(page.includes('src="./' + icon + '"'));
       const response = await fetch(url + "/" + icon);
@@ -86,8 +86,24 @@ test("local setup saves shared settings without revealing keys or overwriting ne
     assert.match(page, /已内置 Catalyst runtime[\s\S]*runtime_directory/);
     assert.ok(page.includes('src="./dfsc-host.js"'));
     const setupScript = await readFile(new URL("../web/setup/app.js", import.meta.url), "utf8");
+    assert.ok(page.includes('id="model-mode-panel"'));
+    assert.ok(page.includes('data-mode-view="broker"'));
+    assert.ok(page.includes('data-mode-view="native"'));
+    assert.ok(page.includes('class="mode-card mode-card--broker is-active"'));
+    assert.ok(page.includes('class="mode-card mode-card--native"'));
+    assert.ok(page.includes('src="./icons/dfsc.png"'));
+    assert.ok(page.includes('src="./icons/catalyst.png"'));
+    assert.ok(page.includes('id="native-settings-panel"'));
     assert.ok(setupScript.includes('document.querySelector("#runtime-notice").hidden = false'));
+    assert.ok(setupScript.includes('document.querySelector("#settings-heading").textContent = "Catalyst 原生配置"'));
+    assert.ok(setupScript.includes("不使用 Broker 额度"));
+    assert.ok(setupScript.includes('setModeView("broker")'));
+    assert.ok(setupScript.includes("nativeSettingsPanel.hidden = broker"));
     assert.ok(setupScript.includes("current.readOnly"));
+    const hostScript = await readFile(new URL("../web/setup/dfsc-host.js", import.meta.url), "utf8");
+    assert.ok(hostScript.includes('value.mode === null'));
+    assert.ok(hostScript.includes('value.capabilities.every(item => item.source === "off" && !item.model)'));
+    assert.ok(hostScript.includes('row.candidates.includes("stepaudio-3-asr")'));
     for (const preset of ["API 直调", "Step Plan", "step-5-preview", "stepaudio-3-asr-max"]) {
       assert.ok(setupScript.includes(preset));
     }
@@ -115,6 +131,11 @@ test("local setup saves shared settings without revealing keys or overwriting ne
     assert.equal(customIcon.status, 200);
     assert.equal(customIcon.headers.get("content-type"), "image/svg+xml");
     assert.match(await customIcon.text(), /<svg/);
+    for (const icon of ["dfsc.png", "catalyst.png"]) {
+      const response = await fetch(url + "/icons/" + icon);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("content-type"), "image/png");
+    }
     const token = /content="([a-f0-9]{64})"/.exec(page)?.[1];
     assert.ok(token);
     assert.equal((await fetch(url + "/api/config")).status, 403);

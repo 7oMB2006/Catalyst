@@ -14,7 +14,7 @@ interface Host {
   invoke(request: { requestId: string; revision: string; capability: ModelCapability; input: Input },
     options?: { signal?: AbortSignal }): Promise<{ text: string }>;
 }
-type Routing = { host: Host; revision: string };
+type Routing = { host: Host; revision: string; leaseRevision?: string };
 let routing: Routing | undefined;
 
 export function installDfscModelRouting(next: Routing): void {
@@ -39,7 +39,10 @@ const stale = () => Object.assign(new Error("The DFSC model selection changed. R
 
 async function currentContext(host: Host, context?: ExecutionContext) {
   const current = await host.context({ signal: context?.signal });
-  if (!routing || current.revision !== routing.revision) throw stale();
+  // Selection revisions key persistent results; the Broker independently rotates each launch lease.
+  if (!routing || routing.host !== host || !/^[a-f0-9]{64}$/u.test(current.revision)) throw stale();
+  routing.leaseRevision ??= current.revision;
+  if (current.revision !== routing.leaseRevision) throw stale();
   return current;
 }
 
