@@ -72,7 +72,7 @@ export async function credentialArgs(platform: Platform): Promise<string[]> {
   return ["--cookies-from-browser", browser];
 }
 
-function acquisitionFailure(error: unknown, context: ExecutionContext): Error {
+function acquisitionFailure(error: unknown, context: ExecutionContext, diagnosticSecret?: string): Error {
   if (context.signal.aborted) {
     const reason = context.signal.reason as { name?: string } | undefined;
     return reason?.name === "TimeoutError"
@@ -85,14 +85,20 @@ function acquisitionFailure(error: unknown, context: ExecutionContext): Error {
   if (error instanceof ProcessExecutionError && error.code === "ETIMEDOUT") return new AcquisitionError("TIMEOUT", "Source acquisition timed out.", true);
   if (detail.code === "ENOENT") return new AcquisitionError("DEPENDENCY_MISSING", "The configured downloader or Python executable could not be started.");
   if (detail.code === "MAX_BUFFER") return new AcquisitionError("RESOURCE_LIMIT", "The downloader exceeded its output size limit and its subprocess tree was terminated.");
-  const message = safeDiagnostic(detail.stderr || detail.message || String(error));
+  const rawDiagnostic = detail.stderr || detail.message || String(error);
+  const message = safeDiagnostic(diagnosticSecret ? rawDiagnostic.replaceAll(diagnosticSecret, "[credential omitted]") : rawDiagnostic);
   if (/cookies|sign in|log in|login|not a bot/i.test(message)) return new AcquisitionError("AUTH_REQUIRED", `Source access requires an explicitly configured authorized session. ${message}`);
   if (/HTTP Error (?:403|412)|HTTP (?:403|412)/i.test(message)) return new AcquisitionError("ACCESS_BLOCKED", `The platform rejected source access. ${message}`);
   if (/timeout|timed out|ETIMEDOUT|SIGTERM|aborted/i.test(message)) return new AcquisitionError("TIMEOUT", "Source acquisition timed out.", true);
   return new AcquisitionError("ACQUISITION_FAILED", message || "Source acquisition failed.", true);
 }
 
-export async function runYtDlp(args: string[], platform: Platform, context: ExecutionContext): Promise<{ stdout: string; stderr: string }> {
+export interface YtDlpOptions {
+  env?: NodeJS.ProcessEnv;
+  diagnosticSecret?: string;
+}
+
+export async function runYtDlp(args: string[], platform: Platform, context: ExecutionContext, options: YtDlpOptions = {}): Promise<{ stdout: string; stderr: string }> {
   const runtime = inspectDownloader();
   const auth = await credentialArgs(platform);
   const common = ["--ignore-config", "--no-cache-dir", "--no-playlist", "--no-warnings", "--socket-timeout", "15", "--retries", "1", "--extractor-retries", "1"];
@@ -100,9 +106,9 @@ export async function runYtDlp(args: string[], platform: Platform, context: Exec
   try {
     return await runProcess(runtime.command, [...runtime.prefixArgs, ...common, ...auth, ...args], {
       timeout: remainingTime(context), signal: context.signal, maxBuffer: 16 * 1024 * 1024,
-      windowsHide: true,
+      windowsHide: true, env: options.env,
     });
-  } catch (error) { throw acquisitionFailure(error, context); }
+  } catch (error) { throw acquisitionFailure(error, context, options.diagnosticSecret); }
 }
 
 export async function probeMedia(url: string, platform: Platform, context: ExecutionContext): Promise<Record<string, unknown> & YtDlpMetadata> {

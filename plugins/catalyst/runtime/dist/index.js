@@ -38,7 +38,7 @@ import {
   sensitiveSecrets,
   startConfigReloadWatcher,
   transcribeAudioWithProvider
-} from "./chunk-27HGIGN7.js";
+} from "./chunk-L4EPEJYU.js";
 import {
   dfscModelRevision,
   directModel
@@ -39151,6 +39151,9 @@ function prepareFollowUpMaterials(previous, request, source2, plan) {
 }
 
 // src/media-window.ts
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { promises as fs5 } from "node:fs";
 import path5 from "node:path";
 import { tmpdir as tmpdir4 } from "node:os";
@@ -39179,12 +39182,54 @@ async function directoryBytes(directory) {
 function downloaderArgument(value) {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
-async function writeTrustedCaBundle(directory) {
+function trustedCaBundle() {
   const certificates = getCACertificates("default");
   if (!certificates.length) throw new AcquisitionError("CONFIGURATION", "No trusted CA certificates are configured for verified media acquisition.");
-  const bundle = path5.join(directory, CA_FILE);
-  await fs5.writeFile(bundle, certificates.join("\n") + "\n", { mode: 384 });
-  return bundle;
+  return certificates.join("\n") + "\n";
+}
+function secureTransportBlockedCaFile(error62) {
+  if (process.platform !== "darwin" || !(error62 instanceof AcquisitionError) || error62.code !== "ACQUISITION_FAILED") return false;
+  const protocols = error62.message.match(/\bProtocol 'file' not on whitelist '([a-z,]+)'/i)?.[1]?.split(",");
+  return !!protocols?.includes("http") && protocols.includes("tls") && /ffmpeg exited with code [1-9]/i.test(error62.message);
+}
+async function withLoopbackCaBundle(bundle, context, use) {
+  remainingTime(context);
+  const host = "127.0.0.1";
+  const token = randomBytes(24).toString("hex");
+  const resource3 = "/trusted-ca.pem?token=" + token;
+  const server = createServer((request, response) => {
+    if (request.url !== resource3 || request.method !== "GET") {
+      response.writeHead(404).end();
+      return;
+    }
+    response.writeHead(200, {
+      "Content-Type": "application/x-pem-file",
+      "Content-Length": Buffer.byteLength(bundle),
+      "Cache-Control": "no-store"
+    }).end(bundle);
+  });
+  try {
+    server.listen({ host, port: 0, exclusive: true });
+    try {
+      await once(server, "listening", { signal: context.signal });
+    } catch {
+      context.signal.throwIfAborted();
+      throw new AcquisitionError("DEPENDENCY_MISSING", "Unable to serve the TLS trust bundle on local loopback. Set FFMPEG_PATH to an FFmpeg build that supports local CA files for verified HTTPS.");
+    }
+    const address = server.address();
+    if (!address || typeof address !== "object") throw new AcquisitionError("DEPENDENCY_MISSING", "The local TLS trust bundle listener has no usable address.");
+    const proxyExclusions = process.env.no_proxy ?? process.env.NO_PROXY;
+    const noProxy = proxyExclusions === "*" ? "*" : [proxyExclusions, host].filter(Boolean).join(",");
+    return await use(`http://${host}:${address.port}${resource3}`, {
+      env: { ...process.env, no_proxy: noProxy, NO_PROXY: noProxy },
+      diagnosticSecret: token
+    });
+  } finally {
+    await new Promise((resolve2) => {
+      server.close(() => resolve2());
+      server.closeAllConnections();
+    });
+  }
 }
 function defaultWindowSelector(available, request) {
   if (request.mode === "language") return "bestaudio/best";
@@ -39250,6 +39295,9 @@ async function probeWindow(mediaPath, context) {
     diagnostic = result.stderr;
   } catch (error62) {
     context.signal.throwIfAborted();
+    if (error62 instanceof ProcessExecutionError && error62.code === "ETIMEDOUT") {
+      throw new AcquisitionError("TIMEOUT", "FFmpeg timed out while verifying the acquired window.", true);
+    }
     if (error62.code === "ENOENT") throw new AcquisitionError("DEPENDENCY_MISSING", "The configured FFmpeg executable could not be started.");
     throw new AcquisitionError("MEDIA_VALIDATION_FAILED", "The acquired window could not be decoded by FFmpeg.");
   }
@@ -39278,7 +39326,9 @@ async function acquireMediaWindow(video, request, context) {
   const limit = Math.min(mediaByteLimit(), request.maxAcquiredBytes ?? Infinity);
   const directory = await fs5.mkdtemp(path5.join(tmpdir4(), "catalyst-media-window-"));
   try {
-    const caBundle = await writeTrustedCaBundle(directory);
+    const caBundle = trustedCaBundle();
+    const caFile = path5.join(directory, CA_FILE);
+    await fs5.writeFile(caFile, caBundle, { mode: 384 });
     const available = await probeMedia(video.canonicalUrl, video.platform, context);
     const streamDuration = typeof available.duration === "number" && Number.isFinite(available.duration) && available.duration > 0 ? available.duration : void 0;
     const expectedEnd = end === video.durationSeconds && streamDuration !== void 0 && Math.abs(streamDuration - video.durationSeconds) <= 1 ? Math.min(end, streamDuration) : end;
@@ -39287,33 +39337,41 @@ async function acquireMediaWindow(video, request, context) {
     const quality = request.sourceQuality ? resolveSourceQuality(request.sourceQuality) : void 0;
     const selection = quality ? selectYtDlpFormat(available, quality) : void 0;
     const selector = selection?.selector ?? defaultWindowSelector(available, request);
-    const { stdout } = await guardedDownload(directory, limit, context, (guarded) => runYtDlp([
-      "--no-continue",
-      "--restrict-filenames",
-      "--no-progress",
-      "--max-filesize",
-      String(limit),
-      "--ffmpeg-location",
-      getFfmpegPath(),
-      "--merge-output-format",
-      "mp4",
-      "--print-json",
-      "--download-sections",
-      `*${start}-${end}`,
-      "--force-keyframes-at-cuts",
-      "--downloader-args",
-      `ffmpeg_i:-rw_timeout 15000000 -tls_verify 1 -ca_file ${downloaderArgument(caBundle)}`,
-      // Override --print-json's implicit quiet log level and cap FFmpeg's output.
-      // Packets may overshoot -fs; the shared directory guard also checks size.
-      "--downloader-args",
-      `ffmpeg_o:-loglevel error -fs ${limit + 1}`,
-      "-f",
-      selector,
-      "-o",
-      path5.join(directory, "window.%(ext)s"),
-      "--",
-      video.canonicalUrl
-    ], video.platform, guarded));
+    const { stdout } = await guardedDownload(directory, limit, context, async (guarded) => {
+      const download = (ca, options) => runYtDlp([
+        "--no-continue",
+        "--restrict-filenames",
+        "--no-progress",
+        "--max-filesize",
+        String(limit),
+        "--ffmpeg-location",
+        getFfmpegPath(),
+        "--merge-output-format",
+        "mp4",
+        "--print-json",
+        "--download-sections",
+        `*${start}-${end}`,
+        "--force-keyframes-at-cuts",
+        "--downloader-args",
+        `ffmpeg_i:-rw_timeout 15000000 -tls_verify 1 -ca_file ${downloaderArgument(ca)}`,
+        // Override --print-json's implicit quiet log level and cap FFmpeg's output.
+        // Packets may overshoot -fs; the shared directory guard also checks size.
+        "--downloader-args",
+        `ffmpeg_o:-loglevel error -fs ${limit + 1}`,
+        "-f",
+        selector,
+        "-o",
+        path5.join(directory, "window.%(ext)s"),
+        "--",
+        video.canonicalUrl
+      ], video.platform, guarded, options);
+      try {
+        return await download(caFile);
+      } catch (error62) {
+        if (!secureTransportBlockedCaFile(error62)) throw error62;
+        return withLoopbackCaBundle(caBundle, guarded, download);
+      }
+    });
     const files = (await fs5.readdir(directory)).filter((name) => MEDIA_FILE.test(name));
     if (files.length !== 1) throw new AcquisitionError("MEDIA_UNAVAILABLE", "The downloader did not produce exactly one bounded media window.");
     const mediaPath = path5.join(directory, files[0]);
@@ -39399,6 +39457,9 @@ async function prepareResearchWindow(assetPath, mode, detail, context) {
     await fs5.rm(directory, { recursive: true, force: true });
     context.signal.throwIfAborted();
     if (error62 instanceof AcquisitionError) throw error62;
+    if (error62 instanceof ProcessExecutionError && error62.code === "ETIMEDOUT") {
+      throw new AcquisitionError("TIMEOUT", "FFmpeg timed out while preparing the bounded research window.", true);
+    }
     if (error62.code === "ENOENT") throw new AcquisitionError("DEPENDENCY_MISSING", "The configured FFmpeg executable could not be started.");
     throw new AcquisitionError("MEDIA_TRANSFORM_FAILED", "FFmpeg could not prepare the bounded research window.");
   }

@@ -8,7 +8,7 @@ import {
   normalizeProviderBaseUrl,
   requestConfigReload,
   serializeNetscapeCookies
-} from "../chunk-27HGIGN7.js";
+} from "../chunk-L4EPEJYU.js";
 import "../chunk-TD5MC7CU.js";
 import {
   require_main

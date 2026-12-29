@@ -65,8 +65,9 @@ async function packageFingerprint(directory) {
 }
 
 test("installation identity survives a stale revoked settings binding", async t => {
-  const directory = await fs.mkdtemp(join(tmpdir(), "catalyst-installation-"));
-  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const temporaryDirectory = await fs.mkdtemp(join(tmpdir(), "catalyst-installation-"));
+  t.after(() => fs.rm(temporaryDirectory, { recursive: true, force: true }));
+  const directory = await fs.realpath(temporaryDirectory);
   const packageDirectory = join(directory, "plugins", "catalyst");
   await fs.mkdir(join(packageDirectory, "runtime"), { recursive: true });
   await fs.writeFile(join(packageDirectory, "step.plugin.json"), JSON.stringify({ id: "catalyst" }));

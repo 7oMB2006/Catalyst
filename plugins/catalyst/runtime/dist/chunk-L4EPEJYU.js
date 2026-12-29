@@ -37856,7 +37856,7 @@ async function credentialArgs(platform) {
   }
   return ["--cookies-from-browser", browser];
 }
-function acquisitionFailure(error, context) {
+function acquisitionFailure(error, context, diagnosticSecret) {
   if (context.signal.aborted) {
     const reason = context.signal.reason;
     return reason?.name === "TimeoutError" ? new AcquisitionError("TIMEOUT", "Source acquisition deadline expired.", true) : new AcquisitionError("CANCELLED", "Source acquisition was cancelled.", true);
@@ -37867,13 +37867,14 @@ function acquisitionFailure(error, context) {
   if (error instanceof ProcessExecutionError && error.code === "ETIMEDOUT") return new AcquisitionError("TIMEOUT", "Source acquisition timed out.", true);
   if (detail.code === "ENOENT") return new AcquisitionError("DEPENDENCY_MISSING", "The configured downloader or Python executable could not be started.");
   if (detail.code === "MAX_BUFFER") return new AcquisitionError("RESOURCE_LIMIT", "The downloader exceeded its output size limit and its subprocess tree was terminated.");
-  const message = safeDiagnostic(detail.stderr || detail.message || String(error));
+  const rawDiagnostic = detail.stderr || detail.message || String(error);
+  const message = safeDiagnostic(diagnosticSecret ? rawDiagnostic.replaceAll(diagnosticSecret, "[credential omitted]") : rawDiagnostic);
   if (/cookies|sign in|log in|login|not a bot/i.test(message)) return new AcquisitionError("AUTH_REQUIRED", `Source access requires an explicitly configured authorized session. ${message}`);
   if (/HTTP Error (?:403|412)|HTTP (?:403|412)/i.test(message)) return new AcquisitionError("ACCESS_BLOCKED", `The platform rejected source access. ${message}`);
   if (/timeout|timed out|ETIMEDOUT|SIGTERM|aborted/i.test(message)) return new AcquisitionError("TIMEOUT", "Source acquisition timed out.", true);
   return new AcquisitionError("ACQUISITION_FAILED", message || "Source acquisition failed.", true);
 }
-async function runYtDlp(args, platform, context) {
+async function runYtDlp(args, platform, context, options = {}) {
   const runtime = inspectDownloader();
   const auth = await credentialArgs(platform);
   const common = ["--ignore-config", "--no-cache-dir", "--no-playlist", "--no-warnings", "--socket-timeout", "15", "--retries", "1", "--extractor-retries", "1"];
@@ -37883,10 +37884,11 @@ async function runYtDlp(args, platform, context) {
       timeout: remainingTime(context),
       signal: context.signal,
       maxBuffer: 16 * 1024 * 1024,
-      windowsHide: true
+      windowsHide: true,
+      env: options.env
     });
   } catch (error) {
-    throw acquisitionFailure(error, context);
+    throw acquisitionFailure(error, context, options.diagnosticSecret);
   }
 }
 async function probeMedia(url, platform, context) {
@@ -38065,4 +38067,4 @@ export {
   serializeNetscapeCookies,
   platformCookieHeader
 };
-/*! For license information please see chunk-27HGIGN7.js.LEGAL.txt */
+/*! For license information please see chunk-L4EPEJYU.js.LEGAL.txt */
